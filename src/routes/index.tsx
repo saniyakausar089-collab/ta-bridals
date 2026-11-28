@@ -106,6 +106,11 @@ import {
   type ProfileRecord,
 } from "@/lib/auth";
 import { DEFAULT_TEAM_ROLES, getCustomRoles, saveCustomRole, getAllRoles } from "@/lib/roles";
+import {
+  addDaysToKolkataDate,
+  getEffectiveShootStatus,
+  getKolkataDateString,
+} from "@/lib/shootStatus";
 
 export const Route = createFileRoute("/")({
   component: Index,
@@ -1861,7 +1866,10 @@ function Workspace({
 
   const understaffedShoots = useMemo(() => {
     return shoots
-      .filter((s) => s.status === "Upcoming" || s.status === "In Progress")
+      .filter((s) => {
+        const status = getEffectiveShootStatus(s);
+        return status === "Upcoming" || status === "In Progress";
+      })
       .map((shoot) => {
         const shootAssignments = assignments.filter((a) => a.shoot_id === shoot.id);
         const metrics = calculateStaffingMetrics(shoot.planned_team_size, shootAssignments);
@@ -2799,11 +2807,17 @@ function Overview({
     [shoots, assignments, team],
   );
   const today = new Date();
+  const todayKolkata = getKolkataDateString(today);
+  const sevenDaysLaterKolkata = addDaysToKolkataDate(todayKolkata, 7);
   const upcoming = shoots.filter(
-    (shoot) => shoot.status === "Upcoming" && parseISO(shoot.event_date) >= startOfDay(today),
+    (shoot) => getEffectiveShootStatus(shoot, today) === "Upcoming",
   );
-  const inProgress = shoots.filter((shoot) => shoot.status === "In Progress");
-  const completed = shoots.filter((shoot) => shoot.status === "Completed");
+  const inProgress = shoots.filter(
+    (shoot) => getEffectiveShootStatus(shoot, today) === "In Progress",
+  );
+  const completed = shoots.filter(
+    (shoot) => getEffectiveShootStatus(shoot, today) === "Completed",
+  );
   const receptions = upcoming.filter((shoot) => shoot.event_type === "Reception");
   const upcomingIds = new Set(upcoming.map((shoot) => shoot.id));
   const onSiteAssignments = assignments.filter(
@@ -2837,7 +2851,7 @@ function Overview({
     return total + Math.max(0, shoot.planned_team_size - assignedCount);
   }, 0);
   const nextSevenDays = upcoming.filter(
-    (shoot) => parseISO(shoot.event_date) < addDays(startOfDay(today), 7),
+    (shoot) => shoot.event_date >= todayKolkata && shoot.event_date < sevenDaysLaterKolkata,
   );
   const availableCount = team.filter((member) => member.available).length;
 
@@ -3512,7 +3526,7 @@ export function CalendarView({
                         {shoot.event_type} · {formatTime(shoot.start_time)}
                       </span>
                     </span>
-                    <StatusBadge status={shoot.status} />
+                    <StatusBadge status={getEffectiveShootStatus(shoot)} />
                   </button>
                 ))}
             </div>
@@ -3539,7 +3553,7 @@ export function CalendarView({
               {selectedShoot.couple_name}
             </h2>
             <div className="mt-4 flex flex-wrap items-center gap-3">
-              <StatusBadge status={selectedShoot.status} />
+              <StatusBadge status={getEffectiveShootStatus(selectedShoot)} />
               <span className="text-xs text-[#b8adb2]">
                 {format(parseISO(selectedShoot.event_date), "EEEE, MMMM d, yyyy")}
               </span>
@@ -3787,7 +3801,7 @@ export function CalendarView({
                           </h3>
                         </div>
                         <div className="flex items-center gap-2">
-                          <StatusBadge status={event.status} />
+                          <StatusBadge status={getEffectiveShootStatus(event)} />
                           {onEditShoot && (
                             <Button
                               type="button"
@@ -4516,7 +4530,7 @@ function ShootRow({
         <Clock3 className="size-3.5 text-[#a19e93]" aria-hidden="true" />
         {formatTime(shoot.start_time)}
       </div>
-      <StatusBadge status={shoot.status} />
+      <StatusBadge status={getEffectiveShootStatus(shoot)} />
       {(onAssign || onEdit || onDelete) && (
         <div className="flex items-center gap-1 sm:ml-auto">
           {onAssign && (

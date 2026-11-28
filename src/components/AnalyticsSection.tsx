@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { format, parseISO, isWithinInterval, startOfDay, endOfDay } from "date-fns";
 import type { Tables } from "@/integrations/supabase/types";
+import { getEffectiveShootStatus } from "@/lib/shootStatus";
+import { buildMemberAssignmentHistory } from "@/lib/assignmentHistory";
 
 type Shoot = Tables<"shoots">;
 type TeamMember = Tables<"team_members">;
@@ -48,6 +50,17 @@ const LUXURY_PALETTE = [
 export function AnalyticsSection({ shoots, team, assignments }: AnalyticsSectionProps) {
   const [roleFilter, setRoleFilter] = useState("All");
   const [dateRange, setDateRange] = useState<"all" | "past30" | "next30" | "thisYear">("all");
+  const [selectedMemberId, setSelectedMemberId] = useState<string>("");
+
+  const sortedTeam = useMemo(
+    () => [...team].sort((a, b) => a.full_name.localeCompare(b.full_name)),
+    [team],
+  );
+
+  const memberHistoryResult = useMemo(
+    () => buildMemberAssignmentHistory(selectedMemberId, team, shoots, assignments),
+    [selectedMemberId, team, shoots, assignments],
+  );
 
   // Date filtering logic
   const now = new Date();
@@ -139,7 +152,7 @@ export function AnalyticsSection({ shoots, team, assignments }: AnalyticsSection
         planned,
         assigned,
         coveragePct,
-        status: s.status,
+        status: getEffectiveShootStatus(s),
       };
     });
   }, [filteredShoots, activeAssignments]);
@@ -354,6 +367,174 @@ export function AnalyticsSection({ shoots, team, assignments }: AnalyticsSection
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </section>
+
+        {/* Individual Team Member Assignment History */}
+        <section className="rounded-2xl border border-[#30282e] bg-[#151317] p-6 lg:col-span-2">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="font-serif text-xl text-[#f7f0ee]">
+                Individual Team Member Assignment History
+              </h2>
+              <p className="text-xs text-[#82767d]">
+                Complete chronological work history of projects, events, and roles per crew member
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Users className="size-4 text-[#e7a0ad]" aria-hidden="true" />
+              <select
+                aria-label="Select team member"
+                value={selectedMemberId}
+                onChange={(e) => setSelectedMemberId(e.target.value)}
+                className="rounded-lg border border-[#30282e] bg-[#1d171d] px-3 py-1.5 text-xs text-[#f7f0ee]"
+              >
+                <option value="">Select a team member...</option>
+                {sortedTeam.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.full_name} ({member.role})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {!memberHistoryResult.member ? (
+            <div className="py-8 text-center text-xs text-[#82767d]">
+              Select a team member above to view their chronological assignment history and
+              individual statistics.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#30282e] pb-3">
+                <p className="text-xs font-semibold uppercase tracking-wider text-[#d9b98c]">
+                  TEAM MEMBER:{" "}
+                  <span className="text-[#f7f0ee]">{memberHistoryResult.member.full_name}</span>
+                </p>
+                <span className="rounded-full border border-[#30282e] bg-[#1b181d] px-2.5 py-0.5 text-[11px] text-[#b8adb2]">
+                  {memberHistoryResult.member.role}
+                </span>
+              </div>
+
+              {/* Individual Statistics */}
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <div className="rounded-xl border border-[#30282e] bg-[#1b181d] p-4">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#82767d]">
+                    Total Assignments
+                  </p>
+                  <p className="mt-1.5 font-serif text-2xl text-[#c56c7d]">
+                    {memberHistoryResult.stats.totalAssignments}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#30282e] bg-[#1b181d] p-4">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#82767d]">
+                    Total Projects
+                  </p>
+                  <p className="mt-1.5 font-serif text-2xl text-[#d9b98c]">
+                    {memberHistoryResult.stats.totalProjects}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#30282e] bg-[#1b181d] p-4">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#82767d]">
+                    Total Events Assigned
+                  </p>
+                  <p className="mt-1.5 font-serif text-2xl text-[#71d8aa]">
+                    {memberHistoryResult.stats.totalEvents}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#30282e] bg-[#1b181d] p-4">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[#82767d]">
+                    Role-wise Breakdown
+                  </p>
+                  {memberHistoryResult.stats.roleBreakdown.length === 0 ? (
+                    <p className="mt-2 text-xs text-[#82767d]">No active assignments</p>
+                  ) : (
+                    <ul className="mt-1.5 space-y-1 text-xs text-[#f7f0ee]">
+                      {memberHistoryResult.stats.roleBreakdown.map((item) => (
+                        <li
+                          key={`${item.role}-${item.category}`}
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate text-[#b8adb2]">
+                            {item.role} · {item.category}
+                          </span>
+                          <span className="font-medium text-[#f7f0ee]">{item.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {/* Chronological History Table */}
+              {memberHistoryResult.history.length === 0 ? (
+                <div className="py-8 text-center text-xs text-[#82767d]">
+                  No assignments recorded for {memberHistoryResult.member.full_name} yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#30282e] text-[#82767d]">
+                        <th className="py-2.5 font-medium">Date</th>
+                        <th className="py-2.5 font-medium">Project</th>
+                        <th className="py-2.5 font-medium">Event</th>
+                        <th className="py-2.5 font-medium">Reporting Time</th>
+                        <th className="py-2.5 font-medium">Role</th>
+                        <th className="py-2.5 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#242026]">
+                      {memberHistoryResult.history.map((entry) => {
+                        let formattedDate = entry.eventDate;
+                        try {
+                          if (entry.eventDate) {
+                            formattedDate = format(parseISO(entry.eventDate), "d MMM yyyy");
+                          }
+                        } catch {
+                          formattedDate = entry.eventDate;
+                        }
+                        return (
+                          <tr key={entry.assignmentId} className="hover:bg-[#1b181d]">
+                            <td className="py-3 font-medium text-[#f7f0ee] whitespace-nowrap">
+                              {formattedDate}
+                            </td>
+                            <td className="py-3 text-[#f7f0ee]">{entry.projectName}</td>
+                            <td className="py-3 text-[#b8adb2]">{entry.eventName}</td>
+                            <td className="py-3 text-[#b8adb2] whitespace-nowrap">
+                              {entry.reportingTime}
+                            </td>
+                            <td className="py-3 text-[#b8adb2]">
+                              <span>{entry.assignedRole}</span>
+                              <span className="ml-1.5 rounded bg-[#30282e] px-1.5 py-0.5 text-[10px] text-[#d9b98c]">
+                                {entry.assignmentCategory === "post_production"
+                                  ? "Post-Prod"
+                                  : "On-Site"}
+                              </span>
+                            </td>
+                            <td className="py-3">
+                              <span
+                                className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  entry.assignmentStatus === "Completed"
+                                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                                    : entry.assignmentStatus === "In Progress"
+                                      ? "bg-amber-500/15 text-amber-300 border border-amber-500/25"
+                                      : entry.assignmentStatus === "Cancelled"
+                                        ? "bg-rose-500/15 text-rose-300 border border-rose-500/25"
+                                        : "bg-[#762d40]/30 text-[#e7a0ad] border border-[#c56c7d]/30"
+                                }`}
+                              >
+                                {entry.assignmentStatus}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </section>

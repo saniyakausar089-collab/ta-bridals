@@ -40,6 +40,7 @@ import {
   getWorkerScheduleStatus,
 } from "@/lib/scheduling";
 import { getAllRoles } from "@/lib/roles";
+import { getEffectiveShootStatus } from "@/lib/shootStatus";
 import {
   calculateTotalRequiredCrew,
   getCrewRequirementsForShoot,
@@ -270,11 +271,11 @@ export function ShootsManagementView({
       );
 
       let overallStatus = "Upcoming";
-      if (sortedEvents.some((e) => e.status === "In Progress")) {
+      if (sortedEvents.some((e) => getEffectiveShootStatus(e) === "In Progress")) {
         overallStatus = "In Progress";
-      } else if (sortedEvents.every((e) => e.status === "Completed")) {
+      } else if (sortedEvents.every((e) => getEffectiveShootStatus(e) === "Completed")) {
         overallStatus = "Completed";
-      } else if (sortedEvents.every((e) => e.status === "Cancelled")) {
+      } else if (sortedEvents.every((e) => getEffectiveShootStatus(e) === "Cancelled")) {
         overallStatus = "Cancelled";
       }
 
@@ -842,19 +843,24 @@ export function ShootsManagementView({
 
                         {/* Status Badge */}
                         <div className="shrink-0">
-                          <span
-                            className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-medium border ${
-                              eventItem.status === "Completed"
-                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                                : eventItem.status === "In Progress"
-                                  ? "border-blue-500/30 bg-blue-500/10 text-blue-300"
-                                  : eventItem.status === "Cancelled"
-                                    ? "border-gray-500/30 bg-gray-500/10 text-gray-300"
-                                    : "border-amber-500/30 bg-amber-500/10 text-amber-300"
-                            }`}
-                          >
-                            {eventItem.status}
-                          </span>
+                          {(() => {
+                            const effectiveStatus = getEffectiveShootStatus(eventItem);
+                            return (
+                              <span
+                                className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-medium border ${
+                                  effectiveStatus === "Completed"
+                                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                    : effectiveStatus === "In Progress"
+                                      ? "border-blue-500/30 bg-blue-500/10 text-blue-300"
+                                      : effectiveStatus === "Cancelled"
+                                        ? "border-gray-500/30 bg-gray-500/10 text-gray-300"
+                                        : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                                }`}
+                              >
+                                {effectiveStatus}
+                              </span>
+                            );
+                          })()}
                         </div>
 
                         {/* Action buttons */}
@@ -1012,7 +1018,7 @@ export function ShootsManagementView({
                                   {staffingMetrics.assignedCrew} of {eventItem.planned_team_size} Crew Assigned
                                 </span>
                                 <span className="block text-[#e7a0ad] text-[10px]">
-                                  Status: {eventItem.status}
+                                  Status: {getEffectiveShootStatus(eventItem)}
                                 </span>
                               </div>
                             </div>
