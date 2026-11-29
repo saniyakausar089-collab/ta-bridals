@@ -111,6 +111,15 @@ import {
   getEffectiveShootStatus,
   getKolkataDateString,
 } from "@/lib/shootStatus";
+import { AttendanceSection } from "@/components/AttendanceSection";
+import {
+  adminCorrectAttendance,
+  fetchAttendanceRecords,
+  recordSelfCheckIn,
+  recordSelfCheckOut,
+  type AttendanceRecord,
+  type AttendanceStatus,
+} from "@/lib/attendance";
 
 export const Route = createFileRoute("/")({
   component: Index,
@@ -128,11 +137,14 @@ type Section =
   | "messaging"
   | "calendar"
   | "team"
+  | "attendance"
   | "availability"
   | "finance"
   | "analytics"
   | "approvals"
   | "songs";
+
+const TEAM_ALLOWED_SECTIONS: Section[] = ["overview", "calendar", "attendance", "availability"];
 
 const baseNavigation: {
   id: Section;
@@ -145,8 +157,21 @@ const baseNavigation: {
   { id: "messaging", label: "Messaging", mobileLabel: "Messaging", icon: MessageSquare },
   { id: "calendar", label: "Calendar", mobileLabel: "Calendar", icon: CalendarDays },
   { id: "team", label: "Team Overview", mobileLabel: "Team", icon: Users },
+  { id: "attendance", label: "Attendance", mobileLabel: "Attendance", icon: Clock3 },
   { id: "availability", label: "Availability", mobileLabel: "Availability", icon: CalendarClock },
   { id: "songs", label: "Song Libraries", mobileLabel: "Songs", icon: Music2 },
+];
+
+const teamNavigation: {
+  id: Section;
+  label: string;
+  mobileLabel: string;
+  icon: typeof LayoutDashboard;
+}[] = [
+  { id: "overview", label: "Dashboard", mobileLabel: "Home", icon: LayoutDashboard },
+  { id: "calendar", label: "Calendar", mobileLabel: "Calendar", icon: CalendarDays },
+  { id: "attendance", label: "Attendance", mobileLabel: "Attendance", icon: Clock3 },
+  { id: "availability", label: "Availability", mobileLabel: "Availability", icon: CalendarClock },
 ];
 
 const sectionCopy: Record<Section, { title: string; description: string }> = {
@@ -169,6 +194,10 @@ const sectionCopy: Record<Section, { title: string; description: string }> = {
   team: {
     title: "Your team",
     description: "The people who make every celebration unforgettable.",
+  },
+  attendance: {
+    title: "Attendance & Timings",
+    description: "Record check-in/check-out and compare scheduled vs actual reporting times (IST).",
   },
   availability: {
     title: "Availability & Leave",
@@ -212,6 +241,7 @@ function Index() {
   const [payroll, setPayroll] = useState<PayrollObligationRecord[]>([]);
   const [workerPayments, setWorkerPayments] = useState<WorkerPaymentRecord[]>([]);
   const [expenses, setExpenses] = useState<OperatingExpenseRecord[]>([]);
+  const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [pendingSongClientsCount, setPendingSongClientsCount] = useState(0);
   const [dataError, setDataError] = useState("");
   const [loadingData, setLoadingData] = useState(false);
@@ -390,15 +420,44 @@ function Index() {
         };
       });
 
-      setShoots(normalizedShoots);
-      setTeam(teamResult.data ?? []);
-      setAssignments(assignmentResult.data ?? []);
+      const rawTeam = teamResult.data ?? [];
+      const rawAssignments = assignmentResult.data ?? [];
+      let resolvedWorker: TeamMember | null = null;
+
+      if (isAdmin) {
+        setShoots(normalizedShoots);
+        setTeam(rawTeam);
+        setAssignments(rawAssignments);
+      } else {
+        const userId = session?.user?.id;
+        const userEmail = session?.user?.email?.toLowerCase() ?? "";
+        resolvedWorker =
+          rawTeam.find((m) => m.user_id && userId && m.user_id === userId) ||
+          rawTeam.find((m) => m.email && userEmail && m.email.toLowerCase() === userEmail) ||
+          null;
+        const workerAssignments = resolvedWorker
+          ? rawAssignments.filter((a) => a.team_member_id === resolvedWorker!.id)
+          : [];
+        const workerShootIds = new Set(workerAssignments.map((a) => a.shoot_id));
+        setShoots(normalizedShoots.filter((s: any) => workerShootIds.has(s.id)));
+        setTeam(resolvedWorker ? [resolvedWorker] : []);
+        setAssignments(workerAssignments);
+      }
+
+      const attendanceRes = await fetchAttendanceRecords({
+        isAdmin,
+        teamMemberId: resolvedWorker?.id ?? null,
+      });
+      setAttendanceRecords(attendanceRes.data);
 
       if (regResult?.data) {
         setRegistrations(regResult.data as unknown as ProfileRecord[]);
       }
       if (availResult?.data) {
-        setAvailabilityRequests(availResult.data as unknown as AvailabilityRequest[]);
+        const allAvail = availResult.data as unknown as AvailabilityRequest[];
+        setAvailabilityRequests(
+          isAdmin ? allAvail : allAvail.filter((r) => r.user_id === session?.user?.id),
+        );
       }
 
       setInvoices(invResult?.data ? (invResult.data as unknown as ClientInvoiceRecord[]) : []);
@@ -412,7 +471,7 @@ function Index() {
     } finally {
       setLoadingData(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, session?.user?.id, session?.user?.email]);
 
   async function renameClientProject(oldName: string, newName: string) {
     if (!isAdmin) throw new Error("Only the studio owner can rename client projects.");
@@ -969,6 +1028,86 @@ function Index() {
     setPayroll([]);
     setWorkerPayments([]);
     setExpenses([]);
+    setAttendanceRecords([]);
+  }
+
+  async function handleCheckIn(shoot: Shoot): Promise<{ error?: string }> {
+    const userId = session?.user?.id;
+    const userEmail = session?.user?.email?.toLowerCase() ?? "";
+    const worker =
+      team.find((m) => m.user_id && userId && m.user_id === userId) ||
+      team.find((m) => m.email && userEmail && m.email.toLowerCase() === userEmail) ||
+      null;
+    if (!worker) {
+      return { error: "Your team member profile could not be matched." };
+    }
+    const res = await recordSelfCheckIn({
+      shoot,
+      teamMemberId: worker.id,
+      assignments,
+      existingRecords: attendanceRecords,
+    });
+    if (res.record) {
+      setAttendanceRecords((prev) => {
+        const idx = prev.findIndex((r) => r.id === res.record!.id);
+        return idx >= 0
+          ? prev.map((r, i) => (i === idx ? res.record! : r))
+          : [res.record!, ...prev];
+      });
+    }
+    return { error: res.error };
+  }
+
+  async function handleCheckOut(shootId: string): Promise<{ error?: string }> {
+    const userId = session?.user?.id;
+    const userEmail = session?.user?.email?.toLowerCase() ?? "";
+    const worker =
+      team.find((m) => m.user_id && userId && m.user_id === userId) ||
+      team.find((m) => m.email && userEmail && m.email.toLowerCase() === userEmail) ||
+      null;
+    if (!worker) {
+      return { error: "Your team member profile could not be matched." };
+    }
+    const res = await recordSelfCheckOut({
+      shootId,
+      teamMemberId: worker.id,
+      existingRecords: attendanceRecords,
+    });
+    if (res.record) {
+      setAttendanceRecords((prev) =>
+        prev.map((r) => (r.id === res.record!.id ? res.record! : r)),
+      );
+    }
+    return { error: res.error };
+  }
+
+  async function handleAdminCorrectAttendance(params: {
+    shoot: Shoot;
+    teamMemberId: string;
+    status: AttendanceStatus;
+    checkInAt: string | null;
+    checkOutAt: string | null;
+    adminNote: string | null;
+  }): Promise<{ error?: string }> {
+    if (!isAdmin || !session?.user?.id) {
+      return { error: "Only administrators can correct attendance records." };
+    }
+    const res = await adminCorrectAttendance({
+      ...params,
+      adminUserId: session.user.id,
+    });
+    if (res.record) {
+      setAttendanceRecords((prev) => {
+        const idx = prev.findIndex(
+          (r) =>
+            r.shoot_id === res.record!.shoot_id && r.team_member_id === res.record!.team_member_id,
+        );
+        return idx >= 0
+          ? prev.map((r, i) => (i === idx ? res.record! : r))
+          : [res.record!, ...prev];
+      });
+    }
+    return { error: res.error };
   }
 
   if (session && access === "pending") {
@@ -1049,6 +1188,10 @@ function Index() {
       onRecordExpense={handleRecordExpense}
       onApprovePayroll={handleApprovePayroll}
       onApproveExpense={handleApproveExpense}
+      attendanceRecords={attendanceRecords}
+      onCheckIn={handleCheckIn}
+      onCheckOut={handleCheckOut}
+      onAdminCorrectAttendance={handleAdminCorrectAttendance}
     />
   );
 }
@@ -1783,6 +1926,10 @@ function Workspace({
   onRecordExpense,
   onApprovePayroll,
   onApproveExpense,
+  attendanceRecords = [],
+  onCheckIn,
+  onCheckOut,
+  onAdminCorrectAttendance,
 }: {
   section: Section;
   onSectionChange: (section: Section) => void;
@@ -1830,6 +1977,17 @@ function Workspace({
   onRecordExpense?: (data: any) => Promise<void>;
   onApprovePayroll?: (obligationId: string) => Promise<void>;
   onApproveExpense?: (expenseId: string) => Promise<void>;
+  attendanceRecords?: AttendanceRecord[];
+  onCheckIn?: (shoot: Shoot) => Promise<{ error?: string }>;
+  onCheckOut?: (shootId: string) => Promise<{ error?: string }>;
+  onAdminCorrectAttendance?: (params: {
+    shoot: Shoot;
+    teamMemberId: string;
+    status: AttendanceStatus;
+    checkInAt: string | null;
+    checkOutAt: string | null;
+    adminNote: string | null;
+  }) => Promise<{ error?: string }>;
 }) {
   const currentWorker = useMemo(() => {
     if (isAdmin || (!currentUserId && !currentUserEmail)) return null;
@@ -1902,7 +2060,7 @@ function Workspace({
   const pendingFinanceCount = pendingExpenses.length;
 
   const navigationItems = useMemo(() => {
-    if (!isAdmin) return baseNavigation;
+    if (!isAdmin) return teamNavigation;
     return [
       ...baseNavigation,
       {
@@ -1927,7 +2085,7 @@ function Workspace({
   }, [isAdmin]);
 
   useEffect(() => {
-    if (!isAdmin && (section === "approvals" || section === "analytics" || section === "finance")) {
+    if (!isAdmin && !TEAM_ALLOWED_SECTIONS.includes(section)) {
       onSectionChange("overview");
     }
   }, [isAdmin, section, onSectionChange]);
@@ -2200,7 +2358,7 @@ function Workspace({
               workerPayments={workerPayments}
               expenses={expenses}
             />
-          ) : section === "shoots" ? (
+          ) : section === "shoots" && isAdmin ? (
             <ShootsView
               shoots={displayedShoots}
               assignments={assignments}
@@ -2215,7 +2373,7 @@ function Workspace({
               onSaveAssignments={onSaveAssignments}
               onRenameProject={onRenameProject}
             />
-          ) : section === "messaging" ? (
+          ) : section === "messaging" && isAdmin ? (
             <MessagingView
               shoots={displayedShoots}
               allShoots={shoots}
@@ -2227,10 +2385,11 @@ function Workspace({
             <CalendarView
               shoots={displayedShoots}
               loading={loading}
-              team={team}
-              assignments={assignments}
+              team={isAdmin ? team : []}
+              assignments={isAdmin ? assignments : []}
+              isAdmin={isAdmin}
             />
-          ) : section === "team" ? (
+          ) : section === "team" && isAdmin ? (
             <TeamView
               team={team}
               loading={loading}
@@ -2238,6 +2397,19 @@ function Workspace({
               editable={isAdmin}
               onSaveTeamMember={onSaveTeamMember}
               onDeleteTeamMember={onDeleteTeamMember}
+            />
+          ) : section === "attendance" ? (
+            <AttendanceSection
+              isAdmin={isAdmin}
+              shoots={displayedShoots}
+              team={team}
+              assignments={assignments}
+              records={attendanceRecords}
+              currentWorker={currentWorker}
+              loading={loading}
+              onCheckIn={onCheckIn || (async () => ({ error: "Unavailable" }))}
+              onCheckOut={onCheckOut || (async () => ({ error: "Unavailable" }))}
+              onAdminCorrect={onAdminCorrectAttendance}
             />
           ) : section === "availability" ? (
             <AvailabilitySection
@@ -2275,7 +2447,7 @@ function Workspace({
               registrations={registrations}
               onRegistrationsChange={onRegistrationsChange}
             />
-          ) : section === "songs" ? (
+          ) : section === "songs" && isAdmin ? (
             <SongLibraryAdminSection />
           ) : (
             <Overview
@@ -3009,30 +3181,34 @@ function Overview({
         <MetricCard label="Completed" value={completed.length} caption="Stories captured">
           <Check className="size-4" />
         </MetricCard>
-        <MetricCard
-          label="Upcoming receptions"
-          value={receptions.length}
-          caption="Celebrations ahead"
-        >
-          <Sparkles className="size-4" />
-        </MetricCard>
-        <MetricCard label="Crew required" value={teamRequired} caption="Upcoming shoots">
-          <Users className="size-4" />
-        </MetricCard>
-        <MetricCard
-          label="Crew assigned"
-          value={assignedMemberIds.size}
-          caption="Unique on-site people"
-        >
-          <Check className="size-4" />
-        </MetricCard>
-        <MetricCard
-          label="Need a team"
-          value={shootsNeedingTeam.length}
-          caption="Under planned size"
-        >
-          <Users className="size-4" />
-        </MetricCard>
+        {isAdmin && (
+          <>
+            <MetricCard
+              label="Upcoming receptions"
+              value={receptions.length}
+              caption="Celebrations ahead"
+            >
+              <Sparkles className="size-4" />
+            </MetricCard>
+            <MetricCard label="Crew required" value={teamRequired} caption="Upcoming shoots">
+              <Users className="size-4" />
+            </MetricCard>
+            <MetricCard
+              label="Crew assigned"
+              value={assignedMemberIds.size}
+              caption="Unique on-site people"
+            >
+              <Check className="size-4" />
+            </MetricCard>
+            <MetricCard
+              label="Need a team"
+              value={shootsNeedingTeam.length}
+              caption="Under planned size"
+            >
+              <Users className="size-4" />
+            </MetricCard>
+          </>
+        )}
         <MetricCard
           label="Next 7 days"
           value={nextSevenDays.length}
@@ -3042,10 +3218,12 @@ function Overview({
         </MetricCard>
       </div>
 
-      <ShootRemindersSection
-        reminders={shootReminders}
-        onNavigateToShoots={() => onNavigate("shoots")}
-      />
+      {isAdmin && (
+        <ShootRemindersSection
+          reminders={shootReminders}
+          onNavigateToShoots={() => onNavigate("shoots")}
+        />
+      )}
 
       <div className="grid gap-4 2xl:grid-cols-[minmax(0,1.4fr)_minmax(350px,0.9fr)]">
         <section className="overflow-hidden rounded-2xl border border-[#30282e] bg-[#151317]">
@@ -3056,13 +3234,15 @@ function Overview({
                 Your next celebrations, all in one place.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate("shoots")}
-              className="text-xs font-medium text-[#e7a0ad] hover:text-[#f7f0ee] transition-colors"
-            >
-              View all <span aria-hidden="true">→</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => onNavigate("shoots")}
+                className="text-xs font-medium text-[#e7a0ad] hover:text-[#f7f0ee] transition-colors"
+              >
+                View all <span aria-hidden="true">→</span>
+              </button>
+            )}
           </div>
           {loading && shoots.length === 0 ? (
             <LoadingRows />
@@ -3075,16 +3255,20 @@ function Overview({
             <div className="divide-y divide-[#30282e]">
               {upcoming.slice(0, 5).map((shoot) => {
                 const shootAssignments = assignments.filter((a) => a.shoot_id === shoot.id);
-                const assignedMembers = shootAssignments.map((a) => {
-                  const member = team.find((t) => t.id === a.team_member_id);
-                  return {
-                    id: a.team_member_id,
-                    name: member?.full_name ?? "Unknown Worker",
-                    role: member?.role ?? "Crew",
-                    type: a.assignment_type,
-                  };
-                });
-                const metrics = calculateStaffingMetrics(shoot.planned_team_size, shootAssignments);
+                const assignedMembers = isAdmin
+                  ? shootAssignments.map((a) => {
+                      const member = team.find((t) => t.id === a.team_member_id);
+                      return {
+                        id: a.team_member_id,
+                        name: member?.full_name ?? "Unknown Worker",
+                        role: member?.role ?? "Crew",
+                        type: a.assignment_type,
+                      };
+                    })
+                  : [];
+                const metrics = isAdmin
+                  ? calculateStaffingMetrics(shoot.planned_team_size, shootAssignments)
+                  : undefined;
 
                 return (
                   <ShootRow
@@ -3092,7 +3276,7 @@ function Overview({
                     shoot={shoot}
                     assignedMembers={assignedMembers}
                     staffingMetrics={metrics}
-                    assignedCount={metrics.assignedCrew}
+                    assignedCount={metrics?.assignedCrew}
                   />
                 );
               })}
@@ -3104,12 +3288,14 @@ function Overview({
           shoots={shoots}
           loading={loading}
           compact
-          team={team}
-          assignments={assignments}
+          team={isAdmin ? team : []}
+          assignments={isAdmin ? assignments : []}
+          isAdmin={isAdmin}
         />
       </div>
 
-      <section className="grid gap-4 xl:grid-cols-[1fr_1fr]">
+      {isAdmin && (
+        <section className="grid gap-4 xl:grid-cols-[1fr_1fr]">
         <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-5 sm:p-6">
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -3193,6 +3379,7 @@ function Overview({
           </button>
         </div>
       </section>
+      )}
     </div>
   );
 }
@@ -3285,6 +3472,7 @@ export function CalendarView({
   team = [],
   assignments = [],
   onEditShoot,
+  isAdmin = true,
 }: {
   shoots: Shoot[];
   loading: boolean;
@@ -3292,6 +3480,7 @@ export function CalendarView({
   team?: TeamMember[];
   assignments?: Assignment[];
   onEditShoot?: (shoot: Shoot) => void;
+  isAdmin?: boolean;
 }) {
   const [anchor, setAnchor] = useState(() => new Date());
   const [view, setView] = useState<"month" | "week">("month");
@@ -3566,14 +3755,16 @@ export function CalendarView({
                   {selectedShoot.end_time ? ` – ${formatTime(selectedShoot.end_time)}` : ""}
                 </dd>
               </div>
-              <div>
-                <dt className="text-[10px] uppercase tracking-[0.12em] text-[#82767d]">
-                  Team plan
-                </dt>
-                <dd className="mt-1 text-sm text-[#f7f0ee]">
-                  {selectedShoot.planned_team_size} people
-                </dd>
-              </div>
+              {isAdmin && (
+                <div>
+                  <dt className="text-[10px] uppercase tracking-[0.12em] text-[#82767d]">
+                    Team plan
+                  </dt>
+                  <dd className="mt-1 text-sm text-[#f7f0ee]">
+                    {selectedShoot.planned_team_size} people
+                  </dd>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <dt className="text-[10px] uppercase tracking-[0.12em] text-[#82767d]">Location</dt>
                 <dd className="mt-1 text-sm text-[#f7f0ee]">
@@ -3590,8 +3781,9 @@ export function CalendarView({
                 </div>
               )}
             </dl>
-            {/* Assigned Crew Section */}
-            {selectedShoot &&
+            {/* Assigned Crew Section (Admin only) */}
+            {isAdmin &&
+              selectedShoot &&
               (() => {
                 const shootAssignments = assignments.filter((a) => a.shoot_id === selectedShoot.id);
                 const assignedDetails = shootAssignments
@@ -3848,8 +4040,9 @@ export function CalendarView({
                         )}
                       </div>
 
-                      {/* Assigned Crew Breakdown */}
-                      <div className="mt-4 border-t border-[#30282e]/60 pt-3">
+                      {/* Assigned Crew Breakdown (Admin only) */}
+                      {isAdmin && (
+                        <div className="mt-4 border-t border-[#30282e]/60 pt-3">
                         <div className="flex items-center justify-between mb-2">
                           <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#d9b98c]">
                             Assigned Crew ({assignedCrew.length} of {event.planned_team_size} planned)
@@ -3920,7 +4113,8 @@ export function CalendarView({
                             )}
                           </div>
                         </div>
-                      </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })

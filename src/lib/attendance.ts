@@ -1,0 +1,366 @@
+import { supabase } from "@/integrations/supabase/client";
+import type { Tables } from "@/integrations/supabase/types";
+import { formatTime12Hour } from "@/lib/scheduling";
+import { calculateEventStartTimestamp } from "@/lib/shootReminders";
+
+type Shoot = Tables<"shoots">;
+type TeamMember = Tables<"team_members">;
+type Assignment = Tables<"shoot_assignments">;
+
+export type AttendanceStatus = "Present" | "Late" | "Absent" | "Not Marked";
+export type AttendanceSource = "self" | "admin";
+
+export const LATE_GRACE_MINUTES = 15;
+
+export interface AttendanceRecord {
+  id: string;
+  shoot_id: string;
+  team_member_id: string;
+  attendance_date: string;
+  scheduled_reporting_time: string;
+  check_in_at: string | null;
+  check_out_at: string | null;
+  status: AttendanceStatus;
+  source: AttendanceSource;
+  admin_corrected: boolean;
+  admin_note: string | null;
+  corrected_by: string | null;
+  corrected_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReportingDifference {
+  diffMinutes: number | null;
+  label: string;
+  isLate: boolean;
+}
+
+const KOLKATA_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/**
+ * Formats an ISO timestamp into 12-hour AM/PM time in Asia/Kolkata (+05:30).
+ */
+export function formatKolkataTime(isoString: string | null | undefined): string {
+  if (!isoString) return "—";
+  const ms = Date.parse(isoString);
+  if (isNaN(ms)) return "—";
+  const kolkataDate = new Date(ms + KOLKATA_OFFSET_MS);
+  const hours24 = kolkataDate.getUTCHours();
+  const minutes = String(kolkataDate.getUTCMinutes()).padStart(2, "0");
+  const ampm = hours24 >= 12 ? "PM" : "AM";
+  const hours12 = hours24 % 12 || 12;
+  return `${hours12}:${minutes} ${ampm}`;
+}
+
+/**
+ * Computes the difference between Scheduled Reporting Time (Asia/Kolkata)
+ * and Actual Check-in Time.
+ */
+export function computeReportingDifference(
+  eventDate: string | null | undefined,
+  scheduledTime: string | null | undefined,
+  checkInIso: string | null | undefined,
+): ReportingDifference {
+  if (!checkInIso) {
+    return { diffMinutes: null, label: "—", isLate: false };
+  }
+  const scheduledMs = calculateEventStartTimestamp(eventDate, scheduledTime);
+  const checkInMs = Date.parse(checkInIso);
+  if (scheduledMs === null || isNaN(checkInMs)) {
+    return { diffMinutes: null, label: "—", isLate: false };
+  }
+
+  const diffMinutes = Math.round((checkInMs - scheduledMs) / 60000);
+  const isLate = diffMinutes > LATE_GRACE_MINUTES;
+
+  if (diffMinutes === 0) {
+    return { diffMinutes: 0, label: "On time", isLate: false };
+  }
+
+  const absMin = Math.abs(diffMinutes);
+  const hrs = Math.floor(absMin / 60);
+  const mins = absMin % 60;
+  const durationText =
+    hrs > 0 ? (mins > 0 ? `${hrs} hr ${mins} min` : `${hrs} hr`) : `${mins} min`;
+
+  if (diffMinutes > 0) {
+    return {
+      diffMinutes,
+      label: `+${durationText} late`,
+      isLate,
+    };
+  }
+
+  return {
+    diffMinutes,
+    label: `${durationText} early`,
+    isLate: false,
+  };
+}
+
+/**
+ * Determines self-check-in attendance status ("Present" vs "Late")
+ * based on scheduled reporting time in Asia/Kolkata.
+ */
+export function determineCheckInStatus(
+  eventDate: string,
+  scheduledTime: string,
+  checkInIso: string,
+): "Present" | "Late" {
+  const diff = computeReportingDifference(eventDate, scheduledTime, checkInIso);
+  return diff.isLate ? "Late" : "Present";
+}
+
+export function validateCheckIn(params: {
+  shoot: Shoot;
+  teamMemberId: string;
+  assignments: Assignment[];
+  existingRecords: AttendanceRecord[];
+}): { valid: true } | { valid: false; reason: string } {
+  const { shoot, teamMemberId, assignments, existingRecords } = params;
+
+  if (shoot.status === "Cancelled") {
+    return { valid: false, reason: "Cannot check in to a cancelled event." };
+  }
+
+  const isAssigned = assignments.some(
+    (a) => a.shoot_id === shoot.id && a.team_member_id === teamMemberId,
+  );
+  if (!isAssigned) {
+    return { valid: false, reason: "You are not assigned to this event." };
+  }
+
+  const existing = existingRecords.find(
+    (r) => r.shoot_id === shoot.id && r.team_member_id === teamMemberId,
+  );
+  if (existing?.check_in_at) {
+    return { valid: false, reason: "Duplicate check-in is not allowed for this event." };
+  }
+
+  return { valid: true };
+}
+
+export function validateCheckOut(params: {
+  shootId: string;
+  teamMemberId: string;
+  existingRecords: AttendanceRecord[];
+}): { valid: true; existing: AttendanceRecord } | { valid: false; reason: string } {
+  const { shootId, teamMemberId, existingRecords } = params;
+
+  const existing = existingRecords.find(
+    (r) => r.shoot_id === shootId && r.team_member_id === teamMemberId,
+  );
+  if (!existing || !existing.check_in_at) {
+    return { valid: false, reason: "You must check in before checking out." };
+  }
+  if (existing.check_out_at) {
+    return { valid: false, reason: "Check-out has already been recorded for this event." };
+  }
+
+  return { valid: true, existing };
+}
+
+export function formatScheduledTime(timeStr: string | null | undefined): string {
+  if (!timeStr) return "—";
+  return formatTime12Hour(timeStr) || timeStr;
+}
+
+export async function fetchAttendanceRecords(params: {
+  isAdmin: boolean;
+  teamMemberId?: string | null;
+}): Promise<{ data: AttendanceRecord[]; error: string | null }> {
+  if (!params.isAdmin && !params.teamMemberId) {
+    return { data: [], error: null };
+  }
+
+  let query = (supabase.from("shoot_attendance" as any) as any)
+    .select("*")
+    .order("attendance_date", { ascending: false });
+
+  if (!params.isAdmin && params.teamMemberId) {
+    query = query.eq("team_member_id", params.teamMemberId);
+  }
+
+  const { data, error } = await query;
+  if (error) {
+    return { data: [], error: error.message || "Unable to load attendance records." };
+  }
+  return { data: (data ?? []) as AttendanceRecord[], error: null };
+}
+
+export async function recordSelfCheckIn(params: {
+  shoot: Shoot;
+  teamMemberId: string;
+  assignments: Assignment[];
+  existingRecords: AttendanceRecord[];
+  now?: Date;
+}): Promise<{ record?: AttendanceRecord; error?: string }> {
+  const validation = validateCheckIn(params);
+  if (!validation.valid) {
+    return { error: validation.reason };
+  }
+
+  const checkInIso = (params.now ?? new Date()).toISOString();
+  const status = determineCheckInStatus(
+    params.shoot.event_date,
+    params.shoot.start_time,
+    checkInIso,
+  );
+
+  const payload = {
+    shoot_id: params.shoot.id,
+    team_member_id: params.teamMemberId,
+    attendance_date: params.shoot.event_date,
+    scheduled_reporting_time: params.shoot.start_time,
+    check_in_at: checkInIso,
+    status,
+    source: "self" as const,
+    admin_corrected: false,
+    updated_at: checkInIso,
+  };
+
+  const { data, error } = await (supabase.from("shoot_attendance" as any) as any)
+    .upsert(payload, { onConflict: "shoot_id,team_member_id" })
+    .select()
+    .single();
+
+  if (error) {
+    return { error: error.message || "Failed to record check-in." };
+  }
+  return { record: data as AttendanceRecord };
+}
+
+export async function recordSelfCheckOut(params: {
+  shootId: string;
+  teamMemberId: string;
+  existingRecords: AttendanceRecord[];
+  now?: Date;
+}): Promise<{ record?: AttendanceRecord; error?: string }> {
+  const validation = validateCheckOut(params);
+  if (!validation.valid) {
+    return { error: validation.reason };
+  }
+
+  const checkOutIso = (params.now ?? new Date()).toISOString();
+  const { data, error } = await (supabase.from("shoot_attendance" as any) as any)
+    .update({
+      check_out_at: checkOutIso,
+      updated_at: checkOutIso,
+    })
+    .eq("id", validation.existing.id)
+    .eq("team_member_id", params.teamMemberId)
+    .select()
+    .single();
+
+  if (error) {
+    return { error: error.message || "Failed to record check-out." };
+  }
+  return { record: data as AttendanceRecord };
+}
+
+export async function adminCorrectAttendance(params: {
+  shoot: Shoot;
+  teamMemberId: string;
+  status: AttendanceStatus;
+  checkInAt: string | null;
+  checkOutAt: string | null;
+  adminNote: string | null;
+  adminUserId: string;
+}): Promise<{ record?: AttendanceRecord; error?: string }> {
+  const nowIso = new Date().toISOString();
+  const payload = {
+    shoot_id: params.shoot.id,
+    team_member_id: params.teamMemberId,
+    attendance_date: params.shoot.event_date,
+    scheduled_reporting_time: params.shoot.start_time,
+    check_in_at: params.checkInAt,
+    check_out_at: params.checkOutAt,
+    status: params.status,
+    source: "admin" as const,
+    admin_corrected: true,
+    admin_note: params.adminNote || null,
+    corrected_by: params.adminUserId,
+    corrected_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  const { data, error } = await (supabase.from("shoot_attendance" as any) as any)
+    .upsert(payload, { onConflict: "shoot_id,team_member_id" })
+    .select()
+    .single();
+
+  if (error) {
+    return { error: error.message || "Failed to update attendance record." };
+  }
+  return { record: data as AttendanceRecord };
+}
+
+export interface AttendanceSummaryRow {
+  shoot: Shoot;
+  member: TeamMember;
+  record: AttendanceRecord | null;
+  effectiveStatus: AttendanceStatus;
+  scheduledTimeFormatted: string;
+  checkInFormatted: string;
+  checkOutFormatted: string;
+  reportingDiff: ReportingDifference;
+}
+
+/**
+ * Builds attendance rows for assigned (shoot, member) pairs without generating fake records.
+ * Unmarked events remain "Not Marked" until checked in or corrected by Admin.
+ */
+export function buildAttendanceViewRows(params: {
+  shoots: Shoot[];
+  team: TeamMember[];
+  assignments: Assignment[];
+  records: AttendanceRecord[];
+  filterMemberId?: string;
+  filterShootId?: string;
+}): AttendanceSummaryRow[] {
+  const { shoots, team, assignments, records, filterMemberId, filterShootId } = params;
+  const shootMap = new Map(shoots.map((s) => [s.id, s]));
+  const memberMap = new Map(team.map((m) => [m.id, m]));
+  const recordMap = new Map(records.map((r) => [`${r.shoot_id}::${r.team_member_id}`, r]));
+
+  const seenPairs = new Set<string>();
+  const rows: AttendanceSummaryRow[] = [];
+
+  for (const assign of assignments) {
+    if (filterMemberId && assign.team_member_id !== filterMemberId) continue;
+    if (filterShootId && assign.shoot_id !== filterShootId) continue;
+
+    const pairKey = `${assign.shoot_id}::${assign.team_member_id}`;
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+
+    const shoot = shootMap.get(assign.shoot_id);
+    const member = memberMap.get(assign.team_member_id);
+    if (!shoot || !member) continue;
+    if (shoot.status === "Cancelled") continue;
+
+    const record = recordMap.get(pairKey) ?? null;
+    const effectiveStatus: AttendanceStatus = record?.status ?? "Not Marked";
+    const scheduledTime = record?.scheduled_reporting_time || shoot.start_time;
+
+    rows.push({
+      shoot,
+      member,
+      record,
+      effectiveStatus,
+      scheduledTimeFormatted: formatScheduledTime(scheduledTime),
+      checkInFormatted: formatKolkataTime(record?.check_in_at),
+      checkOutFormatted: formatKolkataTime(record?.check_out_at),
+      reportingDiff: computeReportingDifference(
+        shoot.event_date,
+        scheduledTime,
+        record?.check_in_at,
+      ),
+    });
+  }
+
+  // Sort most recent events first for attendance log
+  rows.sort((a, b) => (b.shoot.event_date || "").localeCompare(a.shoot.event_date || ""));
+  return rows;
+}
