@@ -56,6 +56,7 @@ import {
   Settings,
   MessageSquare,
   FileText,
+  Film,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -71,6 +72,7 @@ import { ShootRemindersSection } from "@/components/ShootRemindersSection";
 import { getEligibleShootReminders } from "@/lib/shootReminders";
 import { AccountSettingsModal } from "@/components/AccountSettingsModal";
 import { ShootsManagementView } from "@/components/ShootsManagementView";
+import { PostProductionPortal } from "@/components/post-production/PostProductionPortal";
 import { MessagingView } from "@/components/MessagingView";
 import { EventWhatsAppModal } from "@/components/EventWhatsAppModal";
 import { EventDetailsPdfModal } from "@/components/EventDetailsPdfModal";
@@ -134,6 +136,7 @@ type AssignmentInput = Pick<Assignment, "team_member_id" | "assignment_type">;
 type Section =
   | "overview"
   | "shoots"
+  | "post-production"
   | "messaging"
   | "calendar"
   | "team"
@@ -144,7 +147,13 @@ type Section =
   | "approvals"
   | "songs";
 
-const TEAM_ALLOWED_SECTIONS: Section[] = ["overview", "calendar", "attendance", "availability"];
+const TEAM_ALLOWED_SECTIONS: Section[] = [
+  "overview",
+  "post-production",
+  "calendar",
+  "attendance",
+  "availability",
+];
 
 const baseNavigation: {
   id: Section;
@@ -154,6 +163,12 @@ const baseNavigation: {
 }[] = [
   { id: "overview", label: "Dashboard", mobileLabel: "Home", icon: LayoutDashboard },
   { id: "shoots", label: "All Shoots", mobileLabel: "Shoots", icon: Camera },
+  {
+    id: "post-production",
+    label: "Post-Production",
+    mobileLabel: "Post-Prod",
+    icon: Film,
+  },
   { id: "messaging", label: "Messaging", mobileLabel: "Messaging", icon: MessageSquare },
   { id: "calendar", label: "Calendar", mobileLabel: "Calendar", icon: CalendarDays },
   { id: "team", label: "Team Overview", mobileLabel: "Team", icon: Users },
@@ -169,6 +184,12 @@ const teamNavigation: {
   icon: typeof LayoutDashboard;
 }[] = [
   { id: "overview", label: "Dashboard", mobileLabel: "Home", icon: LayoutDashboard },
+  {
+    id: "post-production",
+    label: "Post-Production",
+    mobileLabel: "Post-Prod",
+    icon: Film,
+  },
   { id: "calendar", label: "Calendar", mobileLabel: "Calendar", icon: CalendarDays },
   { id: "attendance", label: "Attendance", mobileLabel: "Attendance", icon: Clock3 },
   { id: "availability", label: "Availability", mobileLabel: "Availability", icon: CalendarClock },
@@ -186,6 +207,10 @@ const sectionCopy: Record<Section, { title: string; description: string }> = {
   shoots: {
     title: "All shoots",
     description: "Search and keep track of every upcoming celebration.",
+  },
+  "post-production": {
+    title: "Post-Production Portal",
+    description: "Track event deliverables, editing deadlines, team workload, and client deliveries.",
   },
   calendar: {
     title: "Studio calendar",
@@ -2449,6 +2474,17 @@ function Workspace({
             />
           ) : section === "songs" && isAdmin ? (
             <SongLibraryAdminSection />
+          ) : section === "post-production" ? (
+            <PostProductionPortal
+              shoots={shoots}
+              team={team}
+              isAdmin={isAdmin}
+              currentUserId={currentUserId ?? null}
+              currentUserEmail={currentUserEmail ?? null}
+              profileName={profileName}
+              loadingStudioData={loading}
+              externalQuery={globalQuery}
+            />
           ) : (
             <Overview
               shoots={shoots}
