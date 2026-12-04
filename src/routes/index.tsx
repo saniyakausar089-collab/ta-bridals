@@ -107,6 +107,8 @@ import {
   signInWithMobileNumber,
   isMobileNumberAvailable,
   linkCurrentAccountMobileNumber,
+  STUDIO_WORKER_ROLES,
+  type WorkerCategory,
   type AccessStatus,
   type ApprovalStatus,
   type ProfileRecord,
@@ -117,18 +119,23 @@ import {
   getEffectiveShootStatus,
   getKolkataDateString,
 } from "@/lib/shootStatus";
-import { AttendanceSection } from "@/components/AttendanceSection";
+import { StudioAttendanceSection } from "@/components/StudioAttendanceSection";
 import {
   adminCorrectAttendance,
   adminDeleteAttendance,
+  adminDeleteStudioWorker,
   adminMarkAttendance,
+  adminMarkStudioWorkerAttendance,
+  adminSaveStudioWorker,
   fetchAttendanceRecords,
+  fetchStudioWorkers,
   recordDailyCheckOut,
   recordDailyPresentCheckIn,
   recordSelfCheckIn,
   recordSelfCheckOut,
   type AttendanceRecord,
   type AttendanceStatus,
+  type StudioWorker,
 } from "@/lib/attendance";
 
 export const Route = createFileRoute("/")({
@@ -276,6 +283,7 @@ function Index() {
   const [payroll, setPayroll] = useState<PayrollObligationRecord[]>([]);
   const [workerPayments, setWorkerPayments] = useState<WorkerPaymentRecord[]>([]);
   const [expenses, setExpenses] = useState<OperatingExpenseRecord[]>([]);
+  const [studioWorkers, setStudioWorkers] = useState<StudioWorker[]>([]);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [pendingSongClientsCount, setPendingSongClientsCount] = useState(0);
   const [dataError, setDataError] = useState("");
@@ -487,8 +495,17 @@ function Index() {
         setAssignments(workerAssignments);
       }
 
+      const studioWorkersRes = await fetchStudioWorkers({
+        isAdmin,
+        userId: session?.user?.id ?? null,
+        email: session?.user?.email ?? null,
+      });
+      setStudioWorkers(studioWorkersRes.data);
+      const resolvedStudioWorker = isAdmin ? null : (studioWorkersRes.data[0] ?? null);
+
       const attendanceRes = await fetchAttendanceRecords({
         isAdmin,
+        studioWorkerId: resolvedStudioWorker?.id ?? null,
         teamMemberId: resolvedWorker?.id ?? null,
       });
       setAttendanceRecords(attendanceRes.data);
@@ -1231,6 +1248,65 @@ function Index() {
     return { error: res.error };
   }
 
+  async function handleAdminMarkStudioAttendance(params: {
+    studioWorkerId: string;
+    attendanceDate: string;
+    status: AttendanceStatus;
+    checkInAt: string | null;
+    checkOutAt: string | null;
+    adminNote: string | null;
+    recordId?: string;
+  }): Promise<{ error?: string }> {
+    if (!isAdmin || !session?.user?.id) {
+      return { error: "Only administrators can manage studio attendance." };
+    }
+    const res = await adminMarkStudioWorkerAttendance({
+      ...params,
+      isAdmin,
+      adminUserId: session.user.id,
+    });
+    if (res.record) {
+      setAttendanceRecords((prev) => {
+        const idx = prev.findIndex((r) => r.id === res.record!.id);
+        return idx >= 0
+          ? prev.map((r, i) => (i === idx ? res.record! : r))
+          : [res.record!, ...prev];
+      });
+    }
+    return { error: res.error };
+  }
+
+  async function handleAdminSaveStudioWorker(worker: {
+    id?: string;
+    full_name: string;
+    role: string;
+    email?: string | null;
+    phone?: string | null;
+    status?: "active" | "inactive";
+  }): Promise<{ error?: string }> {
+    if (!isAdmin) return { error: "Only administrators can manage studio workers." };
+    const res = await adminSaveStudioWorker({ isAdmin, worker });
+    if (res.worker) {
+      setStudioWorkers((prev) => {
+        const idx = prev.findIndex((w) => w.id === res.worker!.id);
+        return idx >= 0
+          ? prev.map((w, i) => (i === idx ? res.worker! : w))
+          : [...prev, res.worker!].sort((a, b) => a.full_name.localeCompare(b.full_name));
+      });
+    }
+    return { error: res.error };
+  }
+
+  async function handleAdminDeleteStudioWorker(workerId: string): Promise<{ error?: string }> {
+    if (!isAdmin) return { error: "Only administrators can remove studio workers." };
+    const res = await adminDeleteStudioWorker({ isAdmin, workerId });
+    if (!res.error) {
+      setStudioWorkers((prev) => prev.filter((w) => w.id !== workerId));
+      setAttendanceRecords((prev) => prev.filter((r) => r.studio_worker_id !== workerId));
+    }
+    return { error: res.error };
+  }
+
   if (session && access === "pending") {
     return (
       <PendingApprovalScreen
@@ -1310,14 +1386,13 @@ function Index() {
       onRecordExpense={handleRecordExpense}
       onApprovePayroll={handleApprovePayroll}
       onApproveExpense={handleApproveExpense}
+      studioWorkers={studioWorkers}
       attendanceRecords={attendanceRecords}
-      onCheckIn={handleCheckIn}
-      onCheckOut={handleCheckOut}
-      onMarkDailyPresent={handleMarkDailyPresent}
-      onDailyCheckOut={handleDailyCheckOut}
       onAdminCorrectAttendance={handleAdminCorrectAttendance}
-      onAdminMarkAttendance={handleAdminMarkAttendance}
+      onAdminMarkAttendance={handleAdminMarkStudioAttendance}
       onAdminDeleteAttendance={handleAdminDeleteAttendance}
+      onAdminSaveStudioWorker={handleAdminSaveStudioWorker}
+      onAdminDeleteStudioWorker={handleAdminDeleteStudioWorker}
     />
   );
 }
@@ -1339,6 +1414,8 @@ function AuthScreen({
 
   const [fullName, setFullName] = useState("");
   const [signUpMobile, setSignUpMobile] = useState("");
+  const [workerCategory, setWorkerCategory] = useState<WorkerCategory>("shoot_crew");
+  const [studioRole, setStudioRole] = useState<string>(STUDIO_WORKER_ROLES[0]);
   const [signUpEmail, setSignUpEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -1414,6 +1491,8 @@ function AuthScreen({
         email: signUpEmail,
         password,
         confirmPassword,
+        workerCategory,
+        studioRole: workerCategory === "studio_worker" ? studioRole : undefined,
       });
 
       if (!res.success) {
@@ -1641,6 +1720,37 @@ function AuthScreen({
                 </span>
               </label>
 
+              <div className="space-y-1.5 text-sm font-medium text-[#b8adb2]">
+                <span>Account category</span>
+                <select
+                  aria-label="Account category"
+                  value={workerCategory}
+                  onChange={(e) => setWorkerCategory(e.target.value as WorkerCategory)}
+                  className="h-12 w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-4 text-sm text-[#f7f0ee]"
+                >
+                  <option value="shoot_crew">Shoot Crew (Team Portal)</option>
+                  <option value="studio_worker">Studio / Offline Worker (Editor / Designer)</option>
+                </select>
+              </div>
+
+              {workerCategory === "studio_worker" && (
+                <div className="space-y-1.5 text-sm font-medium text-[#b8adb2]">
+                  <span>Studio Role</span>
+                  <select
+                    aria-label="Studio Role"
+                    value={studioRole}
+                    onChange={(e) => setStudioRole(e.target.value)}
+                    className="h-12 w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-4 text-sm text-[#f7f0ee]"
+                  >
+                    {STUDIO_WORKER_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               <label className="block space-y-1.5 text-sm font-medium text-[#b8adb2]">
                 Password
                 <Input
@@ -1754,6 +1864,37 @@ function AuthScreen({
                   required
                 />
               </label>
+
+              <div className="space-y-1.5 text-sm font-medium text-[#b8adb2]">
+                <span>Account category</span>
+                <select
+                  aria-label="Account category"
+                  value={workerCategory}
+                  onChange={(e) => setWorkerCategory(e.target.value as WorkerCategory)}
+                  className="h-12 w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-4 text-sm text-[#f7f0ee]"
+                >
+                  <option value="shoot_crew">Shoot Crew (Team Portal)</option>
+                  <option value="studio_worker">Studio / Offline Worker (Editor / Designer)</option>
+                </select>
+              </div>
+
+              {workerCategory === "studio_worker" && (
+                <div className="space-y-1.5 text-sm font-medium text-[#b8adb2]">
+                  <span>Studio Role</span>
+                  <select
+                    aria-label="Studio Role"
+                    value={studioRole}
+                    onChange={(e) => setStudioRole(e.target.value)}
+                    className="h-12 w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-4 text-sm text-[#f7f0ee]"
+                  >
+                    {STUDIO_WORKER_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <label className="block space-y-1.5 text-sm font-medium text-[#b8adb2]">
                 Password
@@ -2022,6 +2163,7 @@ function Workspace({
   shoots,
   allShootsForTeamPortal,
   team,
+  studioWorkers = [],
   assignments,
   registrations,
   onRegistrationsChange,
@@ -2059,6 +2201,8 @@ function Workspace({
   onAdminCorrectAttendance,
   onAdminMarkAttendance,
   onAdminDeleteAttendance,
+  onAdminSaveStudioWorker,
+  onAdminDeleteStudioWorker,
 }: {
   section: Section;
   onSectionChange: (section: Section) => void;
@@ -2069,6 +2213,7 @@ function Workspace({
   shoots: Shoot[];
   allShootsForTeamPortal?: Shoot[];
   team: TeamMember[];
+  studioWorkers?: StudioWorker[];
   assignments: Assignment[];
   registrations: ProfileRecord[];
   onRegistrationsChange: (registrations: ProfileRecord[]) => void;
@@ -2121,9 +2266,8 @@ function Workspace({
     adminNote: string | null;
   }) => Promise<{ error?: string }>;
   onAdminMarkAttendance?: (params: {
-    teamMemberId: string;
+    studioWorkerId: string;
     attendanceDate: string;
-    shoot: Shoot | null;
     status: AttendanceStatus;
     checkInAt: string | null;
     checkOutAt: string | null;
@@ -2131,7 +2275,27 @@ function Workspace({
     recordId?: string;
   }) => Promise<{ error?: string }>;
   onAdminDeleteAttendance?: (recordId: string) => Promise<{ error?: string }>;
+  onAdminSaveStudioWorker?: (worker: {
+    id?: string;
+    full_name: string;
+    role: string;
+    email?: string | null;
+    phone?: string | null;
+    status?: "active" | "inactive";
+  }) => Promise<{ error?: string }>;
+  onAdminDeleteStudioWorker?: (workerId: string) => Promise<{ error?: string }>;
 }) {
+  const currentStudioWorker = useMemo(() => {
+    if (isAdmin || (!currentUserId && !currentUserEmail)) return null;
+    return (
+      studioWorkers.find((w) => w.user_id && w.user_id === currentUserId) ||
+      studioWorkers.find(
+        (w) =>
+          w.email && currentUserEmail && w.email.toLowerCase() === currentUserEmail.toLowerCase(),
+      ) ||
+      null
+    );
+  }, [isAdmin, currentUserId, currentUserEmail, studioWorkers]);
   const currentWorker = useMemo(() => {
     if (isAdmin || (!currentUserId && !currentUserEmail)) return null;
     return (
@@ -2236,7 +2400,7 @@ function Workspace({
 
   return (
     <div className="studio-app min-h-screen bg-[#0b0a0c] text-[#f7f0ee]">
-      <aside className="fixed inset-y-0 left-0 z-10 hidden w-[196px] flex-col border-r border-[#30282e] bg-[#100d10] px-4 py-6 lg:flex">
+      <aside className="fixed inset-y-0 left-0 z-10 hidden w-[196px] flex-col overflow-y-auto border-r border-[#30282e] bg-[#100d10] px-4 py-6 lg:flex">
         <Brand />
         <p className="mb-3 mt-12 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
           Workspace
@@ -2306,7 +2470,7 @@ function Workspace({
         </button>
       </aside>
 
-      <div className="lg:pl-[196px]">
+      <div className="min-w-0 lg:pl-[196px]">
         <header className="sticky top-0 z-[5] border-b border-[#30282e] bg-[#100d10]/95 backdrop-blur">
           <div className="mx-auto flex h-[62px] max-w-[1440px] items-center justify-between px-5 sm:px-7">
             <div className="flex items-center gap-3 lg:hidden">
@@ -2447,7 +2611,7 @@ function Workspace({
           onNameUpdated={(newName) => setDisplayedName(newName)}
         />
 
-        <main className="studio-main mx-auto max-w-[1440px] px-5 py-6 sm:px-7">
+        <main className="studio-main mx-auto min-w-0 max-w-[1440px] px-5 py-6 pb-12 sm:px-7">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.2em] text-[#d9b98c]">
@@ -2551,17 +2715,16 @@ function Workspace({
               onDeleteTeamMember={onDeleteTeamMember}
             />
           ) : section === "attendance" ? (
-            <AttendanceSection
+            <StudioAttendanceSection
               isAdmin={isAdmin}
-              shoots={displayedShoots}
-              team={team}
-              assignments={assignments}
+              studioWorkers={studioWorkers}
+              currentStudioWorker={currentStudioWorker}
               records={attendanceRecords}
-              currentWorker={currentWorker}
               loading={loading}
-              onAdminCorrect={isAdmin ? onAdminCorrectAttendance : undefined}
               onAdminMarkAttendance={isAdmin ? onAdminMarkAttendance : undefined}
               onAdminDeleteAttendance={isAdmin ? onAdminDeleteAttendance : undefined}
+              onAdminSaveStudioWorker={isAdmin ? onAdminSaveStudioWorker : undefined}
+              onAdminDeleteStudioWorker={isAdmin ? onAdminDeleteStudioWorker : undefined}
             />
           ) : section === "analytics" && isAdmin ? (
             <AnalyticsSection shoots={shoots} team={team} assignments={assignments} />
@@ -2657,12 +2820,20 @@ function RegistrationsView({
     });
   }, [registrations, filter, searchQuery]);
 
-  async function handleApprove(userId: string, name: string) {
+  async function handleApprove(
+    userId: string,
+    name: string,
+    workerCategory?: WorkerCategory,
+    studioRole?: string | null,
+  ) {
     setProcessingId(userId);
     setActionError("");
     setActionNotice("");
 
-    const { error } = await approveRegistration(userId);
+    const { error } = await approveRegistration(userId, "team_member", {
+      workerCategory,
+      studioRole,
+    });
     if (error) {
       setActionError(error);
     } else {
@@ -2968,7 +3139,14 @@ function RegistrationsView({
                       <div className="flex items-center gap-2">
                         <Button
                           size="sm"
-                          onClick={() => handleApprove(reg.user_id, reg.display_name)}
+                          onClick={() =>
+                            handleApprove(
+                              reg.user_id,
+                              reg.display_name,
+                              reg.worker_category,
+                              reg.studio_role,
+                            )
+                          }
                           disabled={isProcessing}
                           className="h-8 studio-glow-button bg-[#762d40] text-white hover:bg-[#c56c7d] border border-[#c56c7d]/40 text-xs font-medium"
                         >
@@ -3013,7 +3191,14 @@ function RegistrationsView({
                         <Button
                           size="sm"
                           variant="outline"
-                          onClick={() => handleApprove(reg.user_id, reg.display_name)}
+                          onClick={() =>
+                            handleApprove(
+                              reg.user_id,
+                              reg.display_name,
+                              reg.worker_category,
+                              reg.studio_role,
+                            )
+                          }
                           disabled={isProcessing}
                           className="h-8 text-xs text-[#40543c] hover:bg-[#f1f4ee]"
                         >
@@ -3092,6 +3277,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
 function Overview({
   shoots,
   team,
+  studioWorkers = [],
   assignments,
   loading,
   onNavigate,
@@ -3105,6 +3291,7 @@ function Overview({
 }: {
   shoots: Shoot[];
   team: TeamMember[];
+  studioWorkers?: StudioWorker[];
   assignments: Assignment[];
   loading: boolean;
   onNavigate: (section: Section) => void;

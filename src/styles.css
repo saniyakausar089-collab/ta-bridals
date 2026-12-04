@@ -137,6 +137,14 @@
     border-color: var(--color-border);
   }
 
+  html,
+  body {
+    height: auto;
+    min-height: 100%;
+    overflow-x: clip;
+    overflow-y: auto;
+  }
+
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
@@ -223,6 +231,9 @@
   --studio-burgundy: #762d40;
   --studio-champagne: #d9b98c;
   min-height: 100vh;
+  height: auto;
+  overflow-x: clip;
+  overflow-y: visible;
   background: var(--studio-bg);
   color: var(--studio-text);
 }
@@ -936,6 +947,14 @@ th {
 
 /* Printable Event Details Sheet Rules */
 @media print {
+  html,
+  body {
+    height: auto;
+    min-height: 100%;
+    overflow-x: clip;
+    overflow-y: auto;
+  }
+
   body {
     background: #ffffff !important;
     color: #111827 !important;

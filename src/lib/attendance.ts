@@ -13,10 +13,23 @@ export type AttendanceSource = "self" | "admin";
 
 export const LATE_GRACE_MINUTES = 15;
 
+export interface StudioWorker {
+  id: string;
+  user_id: string | null;
+  full_name: string;
+  role: string;
+  email: string | null;
+  phone: string | null;
+  status: "active" | "inactive";
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AttendanceRecord {
   id: string;
   shoot_id: string | null;
-  team_member_id: string;
+  team_member_id: string | null;
+  studio_worker_id?: string | null;
   attendance_date: string;
   scheduled_reporting_time: string;
   check_in_at: string | null;
@@ -205,8 +218,9 @@ function writeLocalAttendance(records: AttendanceRecord[]) {
 export async function fetchAttendanceRecords(params: {
   isAdmin: boolean;
   teamMemberId?: string | null;
+  studioWorkerId?: string | null;
 }): Promise<{ data: AttendanceRecord[]; error: string | null }> {
-  if (!params.isAdmin && !params.teamMemberId) {
+  if (!params.isAdmin && !params.teamMemberId && !params.studioWorkerId) {
     return { data: [], error: null };
   }
 
@@ -215,18 +229,29 @@ export async function fetchAttendanceRecords(params: {
       .select("*")
       .order("attendance_date", { ascending: false });
 
-    if (!params.isAdmin && params.teamMemberId) {
-      query = query.eq("team_member_id", params.teamMemberId);
+    if (!params.isAdmin) {
+      if (params.studioWorkerId && params.teamMemberId) {
+        query = query.or(
+          `studio_worker_id.eq.${params.studioWorkerId},team_member_id.eq.${params.teamMemberId}`,
+        );
+      } else if (params.studioWorkerId) {
+        query = query.eq("studio_worker_id", params.studioWorkerId);
+      } else if (params.teamMemberId) {
+        query = query.eq("team_member_id", params.teamMemberId);
+      }
     }
 
     const { data, error } = await query;
     if (error) {
       if (isMissingAttendanceTableError(error)) {
         const local = readLocalAttendance();
-        const filtered =
-          !params.isAdmin && params.teamMemberId
-            ? local.filter((r) => r.team_member_id === params.teamMemberId)
-            : local;
+        const filtered = !params.isAdmin
+          ? local.filter(
+              (r) =>
+                (params.studioWorkerId && r.studio_worker_id === params.studioWorkerId) ||
+                (params.teamMemberId && r.team_member_id === params.teamMemberId),
+            )
+          : local;
         return { data: filtered, error: null };
       }
       return { data: [], error: error.message || "Unable to load attendance records." };
@@ -234,10 +259,13 @@ export async function fetchAttendanceRecords(params: {
     return { data: (data ?? []) as AttendanceRecord[], error: null };
   } catch {
     const local = readLocalAttendance();
-    const filtered =
-      !params.isAdmin && params.teamMemberId
-        ? local.filter((r) => r.team_member_id === params.teamMemberId)
-        : local;
+    const filtered = !params.isAdmin
+      ? local.filter(
+          (r) =>
+            (params.studioWorkerId && r.studio_worker_id === params.studioWorkerId) ||
+            (params.teamMemberId && r.team_member_id === params.teamMemberId),
+        )
+      : local;
     return { data: filtered, error: null };
   }
 }
@@ -651,4 +679,247 @@ export async function recordDailyCheckOut(params: {
     return { error: error.message || "Failed to record check-out." };
   }
   return { record: data as AttendanceRecord };
+}
+
+const STUDIO_WORKERS_LOCAL_KEY = "ta_bridals_studio_workers_v1";
+
+function readLocalStudioWorkers(): StudioWorker[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(STUDIO_WORKERS_LOCAL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalStudioWorkers(workers: StudioWorker[]) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(STUDIO_WORKERS_LOCAL_KEY, JSON.stringify(workers));
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Fetches registered Studio / Offline Workers (separate from Team Overview shoot crew).
+ * Never auto-imports shoot crew from `team_members`.
+ */
+export async function fetchStudioWorkers(params: {
+  isAdmin: boolean;
+  userId?: string | null;
+  email?: string | null;
+}): Promise<{ data: StudioWorker[]; error: string | null }> {
+  try {
+    const { data, error } = await (supabase.from("studio_workers" as any) as any)
+      .select("*")
+      .order("full_name", { ascending: true });
+
+    if (error) {
+      if (isMissingAttendanceTableError(error)) {
+        const local = readLocalStudioWorkers();
+        if (params.isAdmin) return { data: local, error: null };
+        const emailLower = (params.email ?? "").toLowerCase();
+        return {
+          data: local.filter(
+            (w) =>
+              (params.userId && w.user_id === params.userId) ||
+              (emailLower && w.email?.toLowerCase() === emailLower),
+          ),
+          error: null,
+        };
+      }
+      return { data: [], error: error.message || "Unable to load studio workers." };
+    }
+
+    const list = (data ?? []) as StudioWorker[];
+    if (params.isAdmin) return { data: list, error: null };
+    const emailLower = (params.email ?? "").toLowerCase();
+    return {
+      data: list.filter(
+        (w) =>
+          (params.userId && w.user_id === params.userId) ||
+          (emailLower && w.email?.toLowerCase() === emailLower),
+      ),
+      error: null,
+    };
+  } catch {
+    return { data: [], error: null };
+  }
+}
+
+export async function adminSaveStudioWorker(params: {
+  isAdmin: boolean;
+  worker: {
+    id?: string;
+    user_id?: string | null;
+    full_name: string;
+    role: string;
+    email?: string | null;
+    phone?: string | null;
+    status?: "active" | "inactive";
+  };
+}): Promise<{ worker?: StudioWorker; error?: string }> {
+  if (!params.isAdmin) {
+    return { error: "Only administrators can manage studio workers." };
+  }
+  const nowIso = new Date().toISOString();
+  const payload = {
+    user_id: params.worker.user_id ?? null,
+    full_name: params.worker.full_name.trim(),
+    role: params.worker.role.trim() || "Photo Editor",
+    email: params.worker.email?.trim().toLowerCase() || null,
+    phone: params.worker.phone?.trim() || null,
+    status: params.worker.status ?? "active",
+    updated_at: nowIso,
+  };
+
+  try {
+    const query = params.worker.id
+      ? (supabase.from("studio_workers" as any) as any)
+          .update(payload)
+          .eq("id", params.worker.id)
+          .select()
+          .single()
+      : (supabase.from("studio_workers" as any) as any)
+          .insert(payload)
+          .select()
+          .single();
+
+    const { data, error } = await query;
+    if (error) {
+      if (isMissingAttendanceTableError(error)) {
+        const local = readLocalStudioWorkers();
+        // Prevent duplicate email/user_id
+        if (
+          !params.worker.id &&
+          ((payload.email && local.some((w) => w.email?.toLowerCase() === payload.email)) ||
+            (payload.user_id && local.some((w) => w.user_id === payload.user_id)))
+        ) {
+          return { error: "A studio worker with this email or account already exists." };
+        }
+        const saved: StudioWorker = {
+          id: params.worker.id ?? `sw_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          ...payload,
+          created_at: nowIso,
+        };
+        const next = params.worker.id
+          ? local.map((w) => (w.id === saved.id ? saved : w))
+          : [...local, saved];
+        writeLocalStudioWorkers(next);
+        return { worker: saved };
+      }
+      return { error: error.message || "Failed to save studio worker." };
+    }
+    return { worker: data as StudioWorker };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Failed to save studio worker." };
+  }
+}
+
+export async function adminDeleteStudioWorker(params: {
+  isAdmin: boolean;
+  workerId: string;
+}): Promise<{ error?: string }> {
+  if (!params.isAdmin) {
+    return { error: "Only administrators can remove studio workers." };
+  }
+  try {
+    const { error } = await (supabase.from("studio_workers" as any) as any)
+      .delete()
+      .eq("id", params.workerId);
+    if (error) {
+      if (isMissingAttendanceTableError(error)) {
+        const local = readLocalStudioWorkers();
+        writeLocalStudioWorkers(local.filter((w) => w.id !== params.workerId));
+        return {};
+      }
+      return { error: error.message || "Failed to remove studio worker." };
+    }
+    return {};
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Failed to remove studio worker." };
+  }
+}
+
+/**
+ * Admin-only: Mark or update attendance for a registered Studio Worker.
+ */
+export async function adminMarkStudioWorkerAttendance(params: {
+  isAdmin: boolean;
+  studioWorkerId: string;
+  attendanceDate: string;
+  status: AttendanceStatus;
+  checkInAt: string | null;
+  checkOutAt: string | null;
+  adminNote: string | null;
+  adminUserId: string;
+  recordId?: string;
+}): Promise<{ record?: AttendanceRecord; error?: string }> {
+  if (!params.isAdmin) {
+    return { error: "Only administrators can manage studio attendance." };
+  }
+  const nowIso = new Date().toISOString();
+  const payload = {
+    shoot_id: null,
+    team_member_id: null,
+    studio_worker_id: params.studioWorkerId,
+    attendance_date: params.attendanceDate,
+    scheduled_reporting_time: "09:00",
+    check_in_at: params.checkInAt,
+    check_out_at: params.checkOutAt,
+    status: params.status,
+    source: "admin" as const,
+    admin_corrected: true,
+    admin_note: params.adminNote || null,
+    corrected_by: params.adminUserId,
+    corrected_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  try {
+    const query = params.recordId
+      ? (supabase.from("shoot_attendance" as any) as any)
+          .update(payload)
+          .eq("id", params.recordId)
+          .select()
+          .single()
+      : (supabase.from("shoot_attendance" as any) as any)
+          .insert(payload)
+          .select()
+          .single();
+
+    const { data, error } = await query;
+    if (error) {
+      if (isMissingAttendanceTableError(error)) {
+        const local = readLocalAttendance();
+        const existingIdx = params.recordId
+          ? local.findIndex((r) => r.id === params.recordId)
+          : local.findIndex(
+              (r) =>
+                r.studio_worker_id === params.studioWorkerId &&
+                r.attendance_date === params.attendanceDate &&
+                r.shoot_id === null,
+            );
+        const existing = existingIdx >= 0 ? local[existingIdx] : null;
+        const record: AttendanceRecord = {
+          id: existing?.id ?? `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          ...payload,
+          created_at: existing?.created_at ?? nowIso,
+        };
+        const next = existing
+          ? local.map((r) => (r.id === existing.id ? record : r))
+          : [record, ...local];
+        writeLocalAttendance(next);
+        return { record };
+      }
+      return { error: error.message || "Failed to save studio attendance." };
+    }
+    return { record: data as AttendanceRecord };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Failed to save studio attendance." };
+  }
 }

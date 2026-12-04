@@ -32,11 +32,22 @@ export interface UserAccessResult {
   errorMessage?: string;
 }
 
+export type WorkerCategory = "shoot_crew" | "studio_worker";
+
+export const STUDIO_WORKER_ROLES = [
+  "Photo Editor",
+  "Video Editor",
+  "Album Designer",
+  "Other Studio Worker",
+] as const;
+
 export interface ProfileRecord {
   user_id: string;
   display_name: string;
   email: string | null;
   phone_number?: string | null;
+  worker_category?: WorkerCategory;
+  studio_role?: string | null;
   approval_status: ApprovalStatus;
   reviewed_at: string | null;
   reviewed_by: string | null;
@@ -205,6 +216,8 @@ export interface SignUpParams {
   password: string;
   confirmPassword: string;
   mobileNumber?: string;
+  workerCategory?: WorkerCategory;
+  studioRole?: string;
 }
 
 export interface SignUpResult {
@@ -226,6 +239,8 @@ export async function signUpTeamMember({
   password,
   confirmPassword,
   mobileNumber,
+  workerCategory = "shoot_crew",
+  studioRole,
 }: SignUpParams): Promise<SignUpResult> {
   const trimmedName = fullName.trim();
   const trimmedEmail = email.trim().toLowerCase();
@@ -299,6 +314,8 @@ export async function signUpTeamMember({
       data: {
         full_name: trimmedName,
         display_name: trimmedName,
+        worker_category: workerCategory,
+        ...(workerCategory === "studio_worker" && studioRole ? { studio_role: studioRole } : {}),
         ...(normalizedPhone ? { phone: normalizedPhone, phone_number: normalizedPhone } : {}),
       },
     },
@@ -336,6 +353,20 @@ export async function signUpTeamMember({
     };
   }
 
+  // Persist worker_category & studio_role on profiles if column exists (non-blocking)
+  if (data.user) {
+    try {
+      await (supabase.from("profiles") as any)
+        .update({
+          worker_category: workerCategory,
+          studio_role: workerCategory === "studio_worker" ? studioRole || "Photo Editor" : null,
+        })
+        .eq("user_id", data.user.id);
+    } catch {
+      // Ignore if migration hasn't been applied yet
+    }
+  }
+
   const requiresEmailConfirmation = !data.session && !!data.user;
 
   return {
@@ -355,7 +386,9 @@ export async function signUpTeamMember({
 export async function approveRegistration(
   userId: string,
   role: string = "team_member",
+  options?: { workerCategory?: WorkerCategory; studioRole?: string | null },
 ): Promise<{ error: string | null }> {
+  let approveError: string | null = null;
   // First attempt RPC if available
   try {
     const { error: rpcError } = await supabase.rpc("approve_user_registration", {
@@ -363,33 +396,70 @@ export async function approveRegistration(
       p_role: role,
     });
 
-    if (!rpcError) return { error: null };
-    // If function doesn't exist or error, fallback to direct table updates
+    if (!rpcError) {
+      approveError = null;
+    } else {
+      approveError = rpcError.message;
+    }
   } catch {
-    // Continue to fallback
+    approveError = "rpc_unavailable";
   }
 
+  if (approveError !== null) {
+    try {
+      const { error: profileError } = await supabase
+        .from("profiles")
+        .update({
+          approval_status: "approved",
+          reviewed_at: new Date().toISOString(),
+        })
+        .eq("user_id", userId);
+
+      if (profileError) return { error: profileError.message };
+
+      const { error: roleError } = await supabase
+        .from("user_roles")
+        .upsert({ user_id: userId, role: "team_member" }, { onConflict: "user_id,role" });
+
+      if (roleError) return { error: roleError.message };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : "Failed to approve user." };
+    }
+  }
+
+  // If this user registered as a studio_worker, safely ensure their studio_workers record exists (no duplicates)
   try {
-    const { error: profileError } = await supabase
+    const { data: profileData } = await supabase
       .from("profiles")
-      .update({
-        approval_status: "approved",
-        reviewed_at: new Date().toISOString(),
-      })
-      .eq("user_id", userId);
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
 
-    if (profileError) return { error: profileError.message };
-
-    const { error: roleError } = await supabase
-      .from("user_roles")
-      .upsert({ user_id: userId, role: "team_member" }, { onConflict: "user_id,role" });
-
-    if (roleError) return { error: roleError.message };
-
-    return { error: null };
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : "Failed to approve user." };
+    const profileAny = profileData as any;
+    const category: WorkerCategory =
+      options?.workerCategory ?? profileAny?.worker_category ?? "shoot_crew";
+    if (category === "studio_worker") {
+      const studioRole = options?.studioRole ?? profileAny?.studio_role ?? "Photo Editor";
+      const { data: existingWorker } = await (supabase.from("studio_workers" as any) as any)
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
+      if (!existingWorker) {
+        await (supabase.from("studio_workers" as any) as any).insert({
+          user_id: userId,
+          full_name: profileAny?.display_name || "Studio Worker",
+          role: studioRole,
+          email: profileAny?.email || null,
+          phone: profileAny?.phone_number || null,
+          status: "active",
+        });
+      }
+    }
+  } catch {
+    // Non-blocking if studio_workers table is not migrated yet
   }
+
+  return { error: null };
 }
 
 /**
