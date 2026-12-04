@@ -487,6 +487,50 @@ export function PostProductionPortal({
 
   return (
     <div className="space-y-6">
+      {/* Studio Command Banner (Admin) */}
+      {isAdmin && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#30282e] bg-gradient-to-r from-[#1b1216] via-[#151317] to-[#100d10] px-5 py-4">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#d9b98c]">
+              Post-Production Studio Command
+            </p>
+            <p className="mt-1 text-xs text-[#b8adb2]">
+              {kpis.activeProjects} active project(s) · {kpis.pendingDeliverablesCount} pending
+              deliverable(s)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {kpis.overdueTasks > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setProjectFilter("Overdue");
+                  setActiveTab("projects");
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1 font-medium text-rose-200 hover:bg-rose-500/25"
+              >
+                <AlertTriangle className="size-3.5" />
+                {kpis.overdueTasks} Overdue
+              </button>
+            )}
+            {kpis.awaitingApproval > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveTab("approvals")}
+                className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/40 bg-sky-500/15 px-3 py-1 font-medium text-sky-200 hover:bg-sky-500/25"
+              >
+                <ShieldCheck className="size-3.5" />
+                {kpis.awaitingApproval} Awaiting Review
+              </button>
+            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 font-medium text-emerald-300">
+              <CheckCircle2 className="size-3.5" />
+              {kpis.completedProjects} Completed
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Portal Sub-Navigation */}
       <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-2">
         <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Post-Production navigation">
@@ -811,7 +855,7 @@ export function PostProductionPortal({
                       </div>
 
                       <div className="flex items-center gap-5">
-                        <div className="text-right">
+                        <div className="w-28 text-right">
                           <p className="text-[10px] uppercase tracking-wider text-[#82767d]">
                             Active Production
                           </p>
@@ -819,14 +863,26 @@ export function PostProductionPortal({
                             {project.productionProgressPct}% ({project.deliveredCount}/
                             {project.totalEnabledDeliverables})
                           </p>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#0b0a0c]">
+                            <div
+                              className="h-full bg-[#c56c7d]"
+                              style={{ width: `${project.productionProgressPct}%` }}
+                            />
+                          </div>
                         </div>
-                        <div className="text-right">
+                        <div className="w-24 text-right">
                           <p className="text-[10px] uppercase tracking-wider text-[#82767d]">
                             Overall Project
                           </p>
                           <p className="text-sm font-semibold text-[#f7f0ee]">
                             {project.overallProgressPct}%
                           </p>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-[#0b0a0c]">
+                            <div
+                              className="h-full bg-[#d9b98c]"
+                              style={{ width: `${project.overallProgressPct}%` }}
+                            />
+                          </div>
                         </div>
                         <ChevronDown
                           className={`size-5 text-[#b8adb2] transition-transform ${

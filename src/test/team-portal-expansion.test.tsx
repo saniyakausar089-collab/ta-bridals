@@ -188,9 +188,11 @@ describe("Team Portal Expansion & Admin Access Update", () => {
 
     render(<TeamPostProductionCalendarView shoots={sampleShoots} />);
     await waitFor(() => {
-      expect(screen.getByText("Post-Production Deadlines Only")).toBeInTheDocument();
+      expect(screen.getByText(/Shoots & Post-Production Deadlines/i)).toBeInTheDocument();
     });
 
+    expect(screen.getByText("Shoot Schedule")).toBeInTheDocument();
+    expect(screen.getByText("Production Deadline")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "month" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "week" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "day" })).toBeInTheDocument();

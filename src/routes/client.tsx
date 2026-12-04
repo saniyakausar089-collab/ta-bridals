@@ -30,6 +30,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AccountSettingsModal } from "@/components/AccountSettingsModal";
+import { ClientSongPortalExperience } from "@/components/client-portal/ClientSongPortalExperience";
 import { songLibraryConfig } from "@/config/songLibraryConfig";
 import { sanitizeMobileInput, validateIndianMobile } from "@/lib/phoneAuth";
 import {
@@ -385,7 +386,7 @@ function ClientRouteComponent() {
             <span className="flex size-2 rounded-full bg-amber-600 animate-pulse" />
             <span>Demo Data Mode Active</span>
             <span className="text-amber-700 font-normal">
-              — Isolated service layer. Real passwords are never stored in browser.
+              â€” Isolated service layer. Real passwords are never stored in browser.
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -682,453 +683,37 @@ function ClientRouteComponent() {
             {session.assignedLibraryId ||
             (session.assignedLibraryIds && session.assignedLibraryIds.length > 0) ? (
               <div className="mt-8 border-t border-[#30282e] pt-6 text-left">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-                  <div>
-                    <h3 className="font-serif text-lg font-normal text-[#f7f0ee]">
-                      Curated Wedding Soundtrack
-                    </h3>
-                    <p className="text-xs text-[#82767d]">
-                      Listen to previews, pick your favorite songs for each event, and save your
-                      selections.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setIsAddingCustomSong((v) => !v)}
-                      className="border-purple-300 text-purple-900 bg-purple-50 hover:bg-purple-100 text-xs px-3"
-                    >
-                      <Plus className="size-3.5 mr-1 text-purple-700" />
-                      Add Custom Song
-                    </Button>
-                    <Button
-                      onClick={handleSaveAllSelections}
-                      disabled={savingSelections}
-                      className="studio-glow-button bg-[#762d40] hover:bg-[#c56c7d] text-white text-xs px-4 border border-[#c56c7d]/40 shadow-[0_0_10px_rgba(197,108,125,0.2)]"
-                    >
-                      {savingSelections
-                        ? "Saving..."
-                        : `Save Selections (${selectedSongIds.size + customSongRequests.length})`}
-                    </Button>
-                  </div>
-                </div>
-
-                {/* Custom Song Request Form Modal / Accordion */}
-                {isAddingCustomSong && (
-                  <div className="mb-6 rounded-2xl border border-purple-200 bg-gradient-to-br from-purple-50/70 to-white p-5 shadow-xs">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
-                        <span className="flex size-2 rounded-full bg-purple-600" />
-                        <h4 className="font-semibold text-xs uppercase tracking-wider text-purple-950">
-                          Request a Song Not in the Library
-                        </h4>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsAddingCustomSong(false)}
-                        className="text-stone-400 hover:text-[#b8adb2] text-xs p-1"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                    <p className="text-xs text-[#b8adb2] mb-4">
-                      Type the song title, artist/movie, and which event you want it played for. Our
-                      editing and audio team will review and include it in your wedding edit!
-                    </p>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#b8adb2] mb-1">
-                          Song Title / Name *
-                        </label>
-                        <Input
-                          value={customSongTitle}
-                          onChange={(e) => setCustomSongTitle(e.target.value)}
-                          placeholder="e.g. Afreen Afreen, Tum Hi Ho..."
-                          className="h-8.5 text-xs bg-[#1b181d] border-[#30282e] text-[#f7f0ee] placeholder:text-[#82767d] focus:border-[#c56c7d]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#b8adb2] mb-1">
-                          Artist / Film / Version (Optional)
-                        </label>
-                        <Input
-                          value={customSongArtist}
-                          onChange={(e) => setCustomSongArtist(e.target.value)}
-                          placeholder="e.g. Rahat Fateh Ali Khan / Coke Studio"
-                          className="h-8.5 text-xs bg-[#1b181d] border-[#30282e] text-[#f7f0ee] placeholder:text-[#82767d] focus:border-[#c56c7d]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#b8adb2] mb-1">
-                          Wedding Event Group *
-                        </label>
-                        <select
-                          value={customSongEventGroup}
-                          onChange={(e) =>
-                            setCustomSongEventGroup(e.target.value as WeddingEventGroup)
-                          }
-                          className="w-full h-8.5 rounded-md border border-[#30282e] bg-[#1b181d] px-2.5 text-xs text-[#f7f0ee] focus:outline-hidden focus:border-[#c56c7d]"
-                        >
-                          {WEDDING_EVENT_GROUPS.map((grp) => (
-                            <option key={grp} value={grp}>
-                              {grp}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-semibold text-[#b8adb2] mb-1">
-                          YouTube Link or Audio URL (Optional)
-                        </label>
-                        <Input
-                          value={customSongYoutubeUrl}
-                          onChange={(e) => setCustomSongYoutubeUrl(e.target.value)}
-                          placeholder="https://www.youtube.com/watch?v=..."
-                          className="h-8.5 text-xs bg-[#1b181d] border-[#30282e] text-[#f7f0ee] placeholder:text-[#82767d] focus:border-[#c56c7d]"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[11px] font-semibold text-[#b8adb2] mb-1">
-                          Special Timing or Note (Optional)
-                        </label>
-                        <Input
-                          value={customSongNotes}
-                          onChange={(e) => setCustomSongNotes(e.target.value)}
-                          placeholder="e.g. Please play starting from 01:20 when bride walks in"
-                          className="h-8.5 text-xs bg-[#1b181d] border-[#30282e] text-[#f7f0ee] placeholder:text-[#82767d] focus:border-[#c56c7d]"
-                        />
-                      </div>
-                    </div>
-
-                    {customSongNotice && (
-                      <p className="mt-3 text-xs text-purple-900 font-medium">{customSongNotice}</p>
-                    )}
-
-                    <div className="mt-4 flex justify-end gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setIsAddingCustomSong(false)}
-                        className="text-xs h-8 border-[#30282e] text-[#b8adb2] hover:bg-[#1b181d]"
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        size="sm"
-                        onClick={handleAddCustomSongRequest}
-                        disabled={savingCustomSong || !customSongTitle.trim()}
-                        className="bg-purple-900 hover:bg-purple-950 text-white text-xs h-8 px-4"
-                      >
-                        {savingCustomSong ? "Adding..." : "Add to My Song Requests"}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Custom Songs Already Requested by Client */}
-                {customSongRequests.length > 0 && (
-                  <div className="mb-6 rounded-2xl border border-purple-200 bg-purple-50/30 p-4">
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-purple-950 mb-3 flex items-center gap-1.5">
-                      <Plus className="size-3.5 text-purple-700" />
-                      <span>Your Custom Song Requests ({customSongRequests.length})</span>
-                    </h4>
-                    <div className="divide-y divide-[#30282e] rounded-xl border border-[#30282e] bg-[#151317] overflow-hidden">
-                      {customSongRequests.map((req) => (
-                        <div
-                          key={req.id}
-                          className="p-3.5 flex flex-wrap items-center justify-between gap-2"
-                        >
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-semibold text-xs text-purple-950">
-                                {req.songTitle}
-                              </span>
-                              <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-800 border border-purple-200">
-                                {req.eventGroup}
-                              </span>
-                            </div>
-                            {req.artistOrDetails && (
-                              <p className="text-[11px] text-[#b8adb2] mt-0.5">
-                                Artist / Version: {req.artistOrDetails}
-                              </p>
-                            )}
-                            {req.notes && (
-                              <p className="text-[11px] italic text-[#82767d] mt-0.5">
-                                Note: &quot;{req.notes}&quot;
-                              </p>
-                            )}
-                          </div>
-                          {req.youtubeUrl && (
-                            <a
-                              href={req.youtubeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] text-red-600 bg-red-50 hover:bg-red-100 border border-red-200 px-2.5 py-1 rounded-lg transition-colors"
-                            >
-                              <Youtube className="size-3" />
-                              <span>Reference</span>
-                              <ExternalLink className="size-2.5" />
-                            </a>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Client Overall Notes Input */}
-                <div className="mb-6 rounded-2xl border border-[#30282e] bg-[#151317] p-4">
-                  <label className="block text-xs font-semibold text-[#f7f0ee] mb-1 flex items-center gap-1.5">
-                    <FileText className="size-3.5 text-[#b8adb2]" />
-                    <span>Special Instructions / Music Notes for the Studio (Optional)</span>
-                  </label>
-                  <Input
-                    value={clientSelectionNotes}
-                    onChange={(e) => setClientSelectionNotes(e.target.value)}
-                    placeholder="e.g. We prefer acoustic and soft instruments for dinner, high energy for Sangeet!"
-                    className="h-9 text-xs bg-[#1b181d] border-[#30282e] text-[#f7f0ee] placeholder:text-[#82767d] focus:border-[#c56c7d]"
-                  />
-                  <p className="text-[10px] text-[#82767d] mt-1">
-                    These notes and your selected tracks are automatically shared with your assigned
-                    video editors and lead photographers.
-                  </p>
-                </div>
-
-                {selectionNotice && (
-                  <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 flex items-center gap-2">
-                    <CheckCircle2 className="size-4 shrink-0" />
-                    <span>{selectionNotice}</span>
-                  </div>
-                )}
-
-                {/* YouTube Video Player Modal for Client */}
-                {activeYouTubeVideoId && (
-                  <div className="mb-6 rounded-2xl border border-[#30282e] bg-black/95 p-4 text-white shadow-lg">
-                    <div className="flex items-center justify-between mb-3 px-1">
-                      <div className="flex items-center gap-2">
-                        <Youtube className="size-4 text-red-500" />
-                        <span className="text-xs font-semibold tracking-wide uppercase text-stone-300">
-                          YouTube Video Player
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveYouTubeVideoId(null)}
-                        className="rounded-lg p-1 text-stone-400 hover:bg-[#1b181d] hover:text-[#f7f0ee] transition-colors"
-                        title="Close player"
-                      >
-                        <X className="size-4" />
-                      </button>
-                    </div>
-
-                    <div className="relative aspect-video w-full max-w-2xl mx-auto overflow-hidden rounded-xl shadow-md">
-                      <iframe
-                        src={`https://www.youtube-nocookie.com/embed/${activeYouTubeVideoId}?autoplay=1&enablejsapi=1`}
-                        title="Wedding Song Video"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                        className="h-full w-full border-0"
-                      />
-                    </div>
-
-                    <div className="mt-3 text-center">
-                      <a
-                        href={`https://www.youtube.com/watch?v=${activeYouTubeVideoId}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs text-stone-400 hover:text-red-400 transition-colors"
-                      >
-                        <span>If video doesn't play, watch on YouTube</span>
-                        <ExternalLink className="size-3" />
-                      </a>
-                    </div>
-                  </div>
-                )}
-
-                {/* Library Filter Pills when assigned multiple libraries */}
-                {session.assignedLibraryIds && session.assignedLibraryIds.length > 1 && (
-                  <div className="mb-6 flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#151317] border border-[#30282e]">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedLibraryFilter("all")}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                        selectedLibraryFilter === "all"
-                          ? "bg-[#762d40] text-white shadow-2xs font-semibold border border-[#c56c7d]/40"
-                          : "text-[#b8adb2] hover:text-[#f7f0ee] hover:bg-[#1b181d]"
-                      }`}
-                    >
-                      All Assigned Libraries ({songs.length})
-                    </button>
-                    {session.assignedLibraryIds.map((libId, idx) => {
-                      const libName = session.assignedLibraryNames?.[idx] || `Library ${idx + 1}`;
-                      const count = songs.filter((s) => s.libraryId === libId).length;
-                      return (
-                        <button
-                          key={libId}
-                          type="button"
-                          onClick={() => setSelectedLibraryFilter(libId)}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors ${
-                            selectedLibraryFilter === libId
-                              ? "bg-[#762d40] text-white shadow-2xs font-semibold border border-[#c56c7d]/40"
-                              : "text-[#b8adb2] hover:text-[#f7f0ee] hover:bg-[#1b181d]"
-                          }`}
-                        >
-                          {libName} ({count})
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {loadingSongs ? (
-                  <div className="py-12 text-center text-xs text-[#82767d]">
-                    Loading your assigned soundtrack library...
-                  </div>
-                ) : songs.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[#30282e] p-8 text-center text-xs text-[#82767d]">
-                    No songs have been added to your library yet. Your studio manager will curate
-                    songs for you shortly!
-                  </div>
-                ) : (
-                  <div className="space-y-6">
-                    {WEDDING_EVENT_GROUPS.map((eventGroup) => {
-                      const displayedSongs =
-                        selectedLibraryFilter === "all"
-                          ? songs
-                          : songs.filter((s) => s.libraryId === selectedLibraryFilter);
-                      const groupSongs = displayedSongs.filter((s) => s.eventGroup === eventGroup);
-                      if (groupSongs.length === 0) return null;
-
-                      return (
-                        <div
-                          key={eventGroup}
-                          className="rounded-xl border border-[#30282e] overflow-hidden bg-[#151317] shadow-md"
-                        >
-                          <div className="border-b border-[#30282e] bg-[#100d10] px-4 py-2.5 flex items-center justify-between">
-                            <span className="font-semibold text-xs text-[#f7f0ee]">
-                              {eventGroup}
-                            </span>
-                            <span className="text-[11px] text-[#82767d]">
-                              {groupSongs.length} tracks
-                            </span>
-                          </div>
-                          <div className="divide-y divide-stone-100">
-                            {groupSongs.map((song) => {
-                              const isSelected = selectedSongIds.has(song.id);
-                              return (
-                                <div
-                                  key={song.id}
-                                  className={`px-4 py-3 flex items-center justify-between gap-3 transition-colors ${
-                                    isSelected ? "bg-emerald-950/40" : "hover:bg-[#1b181d]"
-                                  }`}
-                                >
-                                  <div className="flex items-center gap-3 min-w-0">
-                                    {song.youtubeVideoId ? (
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          if (audioElement) audioElement.pause();
-                                          setPlayingSongId(null);
-                                          setActiveYouTubeVideoId(song.youtubeVideoId!);
-                                        }}
-                                        className="relative flex size-10 shrink-0 overflow-hidden rounded-lg border border-[#30282e] group"
-                                        title="Play YouTube video"
-                                      >
-                                        {song.thumbnailUrl ? (
-                                          <img
-                                            src={song.thumbnailUrl}
-                                            alt={song.title}
-                                            className="h-full w-full object-cover"
-                                          />
-                                        ) : (
-                                          <div className="h-full w-full bg-red-600 flex items-center justify-center text-white">
-                                            <Youtube className="size-4" />
-                                          </div>
-                                        )}
-                                        <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-85 group-hover:opacity-100 transition-opacity">
-                                          <Play className="size-3.5 text-white ml-0.5" />
-                                        </div>
-                                      </button>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => handleTogglePlay(song)}
-                                        className={`flex size-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-                                          playingSongId === song.id
-                                            ? "bg-[#2d3a2e] text-white"
-                                            : "bg-[#1b181d] text-[#b8adb2] hover:bg-[#252026]"
-                                        }`}
-                                        title="Play audio preview"
-                                      >
-                                        <Music2 className="size-3.5" />
-                                      </button>
-                                    )}
-
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <p className="text-xs font-semibold text-[#f7f0ee] truncate">
-                                          {song.title}
-                                        </p>
-                                        {song.youtubeVideoId && (
-                                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-red-700 bg-red-50 border border-red-200 px-1.5 py-0.2 rounded">
-                                            <Youtube className="size-2.5" />
-                                            YouTube
-                                          </span>
-                                        )}
-                                      </div>
-                                      <p className="text-[11px] text-[#82767d] truncate">
-                                        {song.artist || song.channelName} ·{" "}
-                                        <span className="text-stone-400">
-                                          {song.durationFormatted}
-                                        </span>
-                                      </p>
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center gap-2 shrink-0">
-                                    {song.youtubeUrl && (
-                                      <a
-                                        href={song.youtubeUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="hidden sm:inline-flex items-center gap-1 text-[11px] text-stone-400 hover:text-red-600 px-2 py-1 rounded transition-colors"
-                                        title="Watch on YouTube"
-                                      >
-                                        <span>Watch</span>
-                                        <ExternalLink className="size-3" />
-                                      </a>
-                                    )}
-
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleSongSelect(song.id)}
-                                      className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
-                                        isSelected
-                                          ? "bg-emerald-600 text-white shadow-2xs"
-                                          : "border border-[#30282e] text-[#b8adb2] hover:border-[#c56c7d] hover:bg-[#1b181d]"
-                                      }`}
-                                    >
-                                      {isSelected ? (
-                                        <>
-                                          <CheckCircle2 className="size-3.5" />
-                                          <span>Selected</span>
-                                        </>
-                                      ) : (
-                                        <span>Select Track</span>
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <ClientSongPortalExperience
+                  session={session}
+                  songs={songs}
+                  loadingSongs={loadingSongs}
+                  selectedSongIds={selectedSongIds}
+                  onToggleSongSelect={handleToggleSongSelect}
+                  selectedLibraryFilter={selectedLibraryFilter}
+                  onSelectLibraryFilter={setSelectedLibraryFilter}
+                  playingSongId={playingSongId}
+                  onTogglePlay={(song) => void handleTogglePlay(song)}
+                  activeYouTubeVideoId={activeYouTubeVideoId}
+                  onOpenYouTube={(videoId) => {
+                    if (videoId && audioElement) audioElement.pause();
+                    if (videoId) setPlayingSongId(null);
+                    setActiveYouTubeVideoId(videoId);
+                  }}
+                  customSongRequests={customSongRequests}
+                  onAddCustomSong={async (params) => {
+                    if (!session?.id) return { success: false, error: "Not signed in." };
+                    const res = await addClientCustomSongRequest(session.id, params);
+                    if (res.success && res.customRequest) {
+                      setCustomSongRequests((prev) => [res.customRequest!, ...prev]);
+                    }
+                    return { success: res.success, error: res.error };
+                  }}
+                  clientSelectionNotes={clientSelectionNotes}
+                  onChangeNotes={setClientSelectionNotes}
+                  onSaveAllSelections={handleSaveAllSelections}
+                  savingSelections={savingSelections}
+                  selectionNotice={selectionNotice}
+                />
               </div>
             ) : (
               <div className="mt-8 border-t border-[#30282e] pt-6">
@@ -1249,7 +834,7 @@ function ClientRouteComponent() {
                   <Input
                     type="password"
                     required
-                    placeholder="••••••••"
+                    placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     className="pl-9 text-xs"
