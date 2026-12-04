@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { formatTime12Hour } from "@/lib/scheduling";
 import { calculateEventStartTimestamp } from "@/lib/shootReminders";
+import { getKolkataDateString } from "@/lib/shootStatus";
 
 type Shoot = Tables<"shoots">;
 type TeamMember = Tables<"team_members">;
@@ -14,7 +15,7 @@ export const LATE_GRACE_MINUTES = 15;
 
 export interface AttendanceRecord {
   id: string;
-  shoot_id: string;
+  shoot_id: string | null;
   team_member_id: string;
   attendance_date: string;
   scheduled_reporting_time: string;
@@ -363,4 +364,113 @@ export function buildAttendanceViewRows(params: {
   // Sort most recent events first for attendance log
   rows.sort((a, b) => (b.shoot.event_date || "").localeCompare(a.shoot.event_date || ""));
   return rows;
+}
+
+/**
+ * Validates daily "Mark Present" check-in (one per team member per Asia/Kolkata calendar day).
+ */
+export function validateDailyPresentCheckIn(params: {
+  teamMemberId: string;
+  existingRecords: AttendanceRecord[];
+  now?: Date;
+}): { valid: true; todayDate: string } | { valid: false; reason: string } {
+  const todayDate = getKolkataDateString(params.now ?? new Date());
+  const alreadyMarked = params.existingRecords.some(
+    (r) =>
+      r.team_member_id === params.teamMemberId &&
+      r.shoot_id === null &&
+      r.attendance_date === todayDate &&
+      Boolean(r.check_in_at),
+  );
+  if (alreadyMarked) {
+    return {
+      valid: false,
+      reason: `Attendance is already marked present for ${todayDate}.`,
+    };
+  }
+  return { valid: true, todayDate };
+}
+
+/**
+ * Records a daily "Mark Present" check-in using the current server/system timestamp.
+ * Team members cannot pass an arbitrary time or mark another member's attendance.
+ */
+export async function recordDailyPresentCheckIn(params: {
+  teamMemberId: string;
+  existingRecords: AttendanceRecord[];
+  now?: Date;
+}): Promise<{ record?: AttendanceRecord; error?: string }> {
+  const now = params.now ?? new Date();
+  const validation = validateDailyPresentCheckIn({
+    teamMemberId: params.teamMemberId,
+    existingRecords: params.existingRecords,
+    now,
+  });
+  if (!validation.valid) {
+    return { error: validation.reason };
+  }
+
+  const checkInIso = now.toISOString();
+  const payload = {
+    shoot_id: null,
+    team_member_id: params.teamMemberId,
+    attendance_date: validation.todayDate,
+    scheduled_reporting_time: "09:00",
+    check_in_at: checkInIso,
+    status: "Present" as const,
+    source: "self" as const,
+    admin_corrected: false,
+    updated_at: checkInIso,
+  };
+
+  const { data, error } = await (supabase.from("shoot_attendance" as any) as any)
+    .insert(payload)
+    .select()
+    .single();
+
+  if (error) {
+    return { error: error.message || "Failed to mark attendance present." };
+  }
+  return { record: data as AttendanceRecord };
+}
+
+/**
+ * Records daily check-out for today's "Mark Present" attendance record.
+ */
+export async function recordDailyCheckOut(params: {
+  teamMemberId: string;
+  existingRecords: AttendanceRecord[];
+  now?: Date;
+}): Promise<{ record?: AttendanceRecord; error?: string }> {
+  const now = params.now ?? new Date();
+  const todayDate = getKolkataDateString(now);
+  const existing = params.existingRecords.find(
+    (r) =>
+      r.team_member_id === params.teamMemberId &&
+      r.shoot_id === null &&
+      r.attendance_date === todayDate &&
+      Boolean(r.check_in_at),
+  );
+  if (!existing) {
+    return { error: "You must mark present before checking out." };
+  }
+  if (existing.check_out_at) {
+    return { error: "Check-out has already been recorded for today." };
+  }
+
+  const checkOutIso = now.toISOString();
+  const { data, error } = await (supabase.from("shoot_attendance" as any) as any)
+    .update({
+      check_out_at: checkOutIso,
+      updated_at: checkOutIso,
+    })
+    .eq("id", existing.id)
+    .eq("team_member_id", params.teamMemberId)
+    .select()
+    .single();
+
+  if (error) {
+    return { error: error.message || "Failed to record check-out." };
+  }
+  return { record: data as AttendanceRecord };
 }

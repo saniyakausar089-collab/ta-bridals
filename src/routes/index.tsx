@@ -73,6 +73,10 @@ import { getEligibleShootReminders } from "@/lib/shootReminders";
 import { AccountSettingsModal } from "@/components/AccountSettingsModal";
 import { ShootsManagementView } from "@/components/ShootsManagementView";
 import { PostProductionPortal } from "@/components/post-production/PostProductionPortal";
+import { TeamAllShootsView } from "@/components/team-portal/TeamAllShootsView";
+import { TeamPostProductionView } from "@/components/team-portal/TeamPostProductionView";
+import { TeamPostProductionCalendarView } from "@/components/team-portal/TeamPostProductionCalendarView";
+import { TeamSongLibraryView } from "@/components/team-portal/TeamSongLibraryView";
 import { MessagingView } from "@/components/MessagingView";
 import { EventWhatsAppModal } from "@/components/EventWhatsAppModal";
 import { EventDetailsPdfModal } from "@/components/EventDetailsPdfModal";
@@ -117,6 +121,8 @@ import { AttendanceSection } from "@/components/AttendanceSection";
 import {
   adminCorrectAttendance,
   fetchAttendanceRecords,
+  recordDailyCheckOut,
+  recordDailyPresentCheckIn,
   recordSelfCheckIn,
   recordSelfCheckOut,
   type AttendanceRecord,
@@ -149,10 +155,11 @@ type Section =
 
 const TEAM_ALLOWED_SECTIONS: Section[] = [
   "overview",
+  "shoots",
   "post-production",
   "calendar",
   "attendance",
-  "availability",
+  "songs",
 ];
 
 const baseNavigation: {
@@ -173,7 +180,6 @@ const baseNavigation: {
   { id: "calendar", label: "Calendar", mobileLabel: "Calendar", icon: CalendarDays },
   { id: "team", label: "Team Overview", mobileLabel: "Team", icon: Users },
   { id: "attendance", label: "Attendance", mobileLabel: "Attendance", icon: Clock3 },
-  { id: "availability", label: "Availability", mobileLabel: "Availability", icon: CalendarClock },
   { id: "songs", label: "Song Libraries", mobileLabel: "Songs", icon: Music2 },
 ];
 
@@ -184,6 +190,7 @@ const teamNavigation: {
   icon: typeof LayoutDashboard;
 }[] = [
   { id: "overview", label: "Dashboard", mobileLabel: "Home", icon: LayoutDashboard },
+  { id: "shoots", label: "All Shoots", mobileLabel: "Shoots", icon: Camera },
   {
     id: "post-production",
     label: "Post-Production",
@@ -192,7 +199,7 @@ const teamNavigation: {
   },
   { id: "calendar", label: "Calendar", mobileLabel: "Calendar", icon: CalendarDays },
   { id: "attendance", label: "Attendance", mobileLabel: "Attendance", icon: Clock3 },
-  { id: "availability", label: "Availability", mobileLabel: "Availability", icon: CalendarClock },
+  { id: "songs", label: "Song Library", mobileLabel: "Songs", icon: Music2 },
 ];
 
 const sectionCopy: Record<Section, { title: string; description: string }> = {
@@ -257,6 +264,7 @@ function Index() {
   const [section, setSection] = useState<Section>("overview");
   const [globalQuery, setGlobalQuery] = useState("");
   const [shoots, setShoots] = useState<Shoot[]>([]);
+  const [allShootsForTeamPortal, setAllShootsForTeamPortal] = useState<Shoot[]>([]);
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [registrations, setRegistrations] = useState<ProfileRecord[]>([]);
@@ -451,6 +459,7 @@ function Index() {
 
       if (isAdmin) {
         setShoots(normalizedShoots);
+        setAllShootsForTeamPortal(normalizedShoots);
         setTeam(rawTeam);
         setAssignments(rawAssignments);
       } else {
@@ -465,6 +474,13 @@ function Index() {
           : [];
         const workerShootIds = new Set(workerAssignments.map((a) => a.shoot_id));
         setShoots(normalizedShoots.filter((s: any) => workerShootIds.has(s.id)));
+        // Team Portal All Shoots, Post-Production, and Production Calendar use shoots without crew/admin secrets
+        setAllShootsForTeamPortal(
+          normalizedShoots.map((s: any) => ({
+            ...s,
+            package_amount: null,
+          })),
+        );
         setTeam(resolvedWorker ? [resolvedWorker] : []);
         setAssignments(workerAssignments);
       }
@@ -1098,6 +1114,43 @@ function Index() {
       teamMemberId: worker.id,
       existingRecords: attendanceRecords,
     });
+    return { error: res.error };
+  }
+
+  async function handleMarkDailyPresent(): Promise<{ error?: string }> {
+    const userId = session?.user?.id;
+    const userEmail = session?.user?.email?.toLowerCase() ?? "";
+    const worker =
+      team.find((m) => m.user_id && userId && m.user_id === userId) ||
+      team.find((m) => m.email && userEmail && m.email.toLowerCase() === userEmail) ||
+      null;
+    if (!worker) {
+      return { error: "Your team member profile could not be matched." };
+    }
+    const res = await recordDailyPresentCheckIn({
+      teamMemberId: worker.id,
+      existingRecords: attendanceRecords,
+    });
+    if (res.record) {
+      setAttendanceRecords((prev) => [res.record!, ...prev]);
+    }
+    return { error: res.error };
+  }
+
+  async function handleDailyCheckOut(): Promise<{ error?: string }> {
+    const userId = session?.user?.id;
+    const userEmail = session?.user?.email?.toLowerCase() ?? "";
+    const worker =
+      team.find((m) => m.user_id && userId && m.user_id === userId) ||
+      team.find((m) => m.email && userEmail && m.email.toLowerCase() === userEmail) ||
+      null;
+    if (!worker) {
+      return { error: "Your team member profile could not be matched." };
+    }
+    const res = await recordDailyCheckOut({
+      teamMemberId: worker.id,
+      existingRecords: attendanceRecords,
+    });
     if (res.record) {
       setAttendanceRecords((prev) =>
         prev.map((r) => (r.id === res.record!.id ? res.record! : r)),
@@ -1181,6 +1234,7 @@ function Index() {
       profileName={profileName}
       isAdmin={isAdmin}
       shoots={shoots}
+      allShootsForTeamPortal={allShootsForTeamPortal}
       team={team}
       assignments={assignments}
       registrations={registrations}
@@ -1216,6 +1270,8 @@ function Index() {
       attendanceRecords={attendanceRecords}
       onCheckIn={handleCheckIn}
       onCheckOut={handleCheckOut}
+      onMarkDailyPresent={handleMarkDailyPresent}
+      onDailyCheckOut={handleDailyCheckOut}
       onAdminCorrectAttendance={handleAdminCorrectAttendance}
     />
   );
@@ -1919,6 +1975,7 @@ function Workspace({
   profileName,
   isAdmin,
   shoots,
+  allShootsForTeamPortal,
   team,
   assignments,
   registrations,
@@ -1963,6 +2020,7 @@ function Workspace({
   profileName: string;
   isAdmin: boolean;
   shoots: Shoot[];
+  allShootsForTeamPortal?: Shoot[];
   team: TeamMember[];
   assignments: Assignment[];
   registrations: ProfileRecord[];
@@ -2005,6 +2063,8 @@ function Workspace({
   attendanceRecords?: AttendanceRecord[];
   onCheckIn?: (shoot: Shoot) => Promise<{ error?: string }>;
   onCheckOut?: (shootId: string) => Promise<{ error?: string }>;
+  onMarkDailyPresent?: () => Promise<{ error?: string }>;
+  onDailyCheckOut?: () => Promise<{ error?: string }>;
   onAdminCorrectAttendance?: (params: {
     shoot: Shoot;
     teamMemberId: string;
@@ -2089,12 +2149,6 @@ function Workspace({
     return [
       ...baseNavigation,
       {
-        id: "finance" as Section,
-        label: "Finance & ERP",
-        mobileLabel: "Finance",
-        icon: DollarSign,
-      },
-      {
         id: "analytics" as Section,
         label: "Analytics",
         mobileLabel: "Analytics",
@@ -2110,6 +2164,10 @@ function Workspace({
   }, [isAdmin]);
 
   useEffect(() => {
+    if (section === "finance" || section === "availability") {
+      onSectionChange("overview");
+      return;
+    }
     if (!isAdmin && !TEAM_ALLOWED_SECTIONS.includes(section)) {
       onSectionChange("overview");
     }
@@ -2398,6 +2456,12 @@ function Workspace({
               onSaveAssignments={onSaveAssignments}
               onRenameProject={onRenameProject}
             />
+          ) : section === "shoots" && !isAdmin ? (
+            <TeamAllShootsView
+              shoots={allShootsForTeamPortal ?? displayedShoots}
+              loading={loading}
+              externalQuery={globalQuery}
+            />
           ) : section === "messaging" && isAdmin ? (
             <MessagingView
               shoots={displayedShoots}
@@ -2406,13 +2470,18 @@ function Workspace({
               assignments={assignments}
               loading={loading}
             />
-          ) : section === "calendar" ? (
+          ) : section === "calendar" && isAdmin ? (
             <CalendarView
               shoots={displayedShoots}
               loading={loading}
               team={isAdmin ? team : []}
               assignments={isAdmin ? assignments : []}
               isAdmin={isAdmin}
+            />
+          ) : section === "calendar" && !isAdmin ? (
+            <TeamPostProductionCalendarView
+              shoots={allShootsForTeamPortal ?? displayedShoots}
+              loadingStudioData={loading}
             />
           ) : section === "team" && isAdmin ? (
             <TeamView
@@ -2434,36 +2503,9 @@ function Workspace({
               loading={loading}
               onCheckIn={onCheckIn || (async () => ({ error: "Unavailable" }))}
               onCheckOut={onCheckOut || (async () => ({ error: "Unavailable" }))}
+              onMarkDailyPresent={onMarkDailyPresent}
+              onDailyCheckOut={onDailyCheckOut}
               onAdminCorrect={onAdminCorrectAttendance}
-            />
-          ) : section === "availability" ? (
-            <AvailabilitySection
-              isAdmin={isAdmin}
-              requests={availabilityRequests}
-              currentUserId={currentUserId}
-              currentUserName={profileName}
-              onRequestSubmit={onSubmitAvailabilityRequest}
-              onRequestReview={isAdmin ? onReviewAvailabilityRequest : undefined}
-              loading={loading}
-            />
-          ) : section === "finance" && isAdmin ? (
-            <FinanceSection
-              isAdmin={isAdmin}
-              shoots={shoots}
-              team={team}
-              invoices={invoices}
-              clientPayments={clientPayments}
-              payroll={payroll}
-              workerPayments={workerPayments}
-              expenses={expenses}
-              onCreateInvoice={onCreateInvoice}
-              onRecordClientPayment={onRecordClientPayment}
-              onCreatePayrollObligation={onCreatePayrollObligation}
-              onDisburseWorkerPayment={onDisburseWorkerPayment}
-              onRecordExpense={onRecordExpense}
-              onApprovePayroll={onApprovePayroll}
-              onApproveExpense={onApproveExpense}
-              loading={loading}
             />
           ) : section === "analytics" && isAdmin ? (
             <AnalyticsSection shoots={shoots} team={team} assignments={assignments} />
@@ -2474,7 +2516,9 @@ function Workspace({
             />
           ) : section === "songs" && isAdmin ? (
             <SongLibraryAdminSection />
-          ) : section === "post-production" ? (
+          ) : section === "songs" && !isAdmin ? (
+            <TeamSongLibraryView />
+          ) : section === "post-production" && isAdmin ? (
             <PostProductionPortal
               shoots={shoots}
               team={team}
@@ -2482,6 +2526,12 @@ function Workspace({
               currentUserId={currentUserId ?? null}
               currentUserEmail={currentUserEmail ?? null}
               profileName={profileName}
+              loadingStudioData={loading}
+              externalQuery={globalQuery}
+            />
+          ) : section === "post-production" && !isAdmin ? (
+            <TeamPostProductionView
+              shoots={allShootsForTeamPortal ?? displayedShoots}
               loadingStudioData={loading}
               externalQuery={globalQuery}
             />
@@ -3076,91 +3126,6 @@ function Overview({
 
   return (
     <div className="space-y-5">
-      {isAdmin && studioTotals && (
-        <section className="rounded-2xl border border-[#30282e] bg-[#151317] p-5 text-white shadow-lg">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-            <div>
-              <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
-                EXECUTIVE FINANCIAL SUMMARY
-              </span>
-              <h3 className="font-serif text-lg text-white">Live Studio Financial Health</h3>
-            </div>
-            <Button
-              size="sm"
-              onClick={() => onNavigate("finance")}
-              className="h-8 bg-[#762d40] text-xs font-medium text-white hover:bg-[#c56c7d]"
-            >
-              <DollarSign className="size-3.5 mr-1" />
-              Open Financial Ledger
-            </Button>
-          </div>
-
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-            <div className="rounded-xl border border-white/5 bg-white/[0.03] p-3.5">
-              <span className="text-[10px] uppercase tracking-wider text-[#a08d96]">
-                Revenue Billed
-              </span>
-              <p className="mt-1 font-serif text-xl font-medium text-white">
-                {formatCurrency(studioTotals.totalRevenueBilled)}
-              </p>
-              <span className="text-[10px] text-[#71d8aa]">Recognized across shoots</span>
-            </div>
-
-            <div className="rounded-xl border border-white/5 bg-white/[0.03] p-3.5">
-              <span className="text-[10px] uppercase tracking-wider text-[#a08d96]">
-                Cash Collected
-              </span>
-              <p className="mt-1 font-serif text-xl font-medium text-[#71d8aa]">
-                {formatCurrency(studioTotals.totalCashCollected)}
-              </p>
-              <span className="text-[10px] text-white/50">In-hand bank & cash</span>
-            </div>
-
-            <div className="rounded-xl border border-white/5 bg-white/[0.03] p-3.5">
-              <span className="text-[10px] uppercase tracking-wider text-[#a08d96]">
-                Client Balance Due
-              </span>
-              <p className="mt-1 font-serif text-xl font-medium text-amber-300">
-                {formatCurrency(studioTotals.totalClientOutstanding)}
-              </p>
-              <span className="text-[10px] text-amber-200/70">Receivables pending</span>
-            </div>
-
-            <div className="rounded-xl border border-white/5 bg-white/[0.03] p-3.5">
-              <span className="text-[10px] uppercase tracking-wider text-[#a08d96]">
-                Payroll Due
-              </span>
-              <p className="mt-1 font-serif text-xl font-medium text-rose-300">
-                {formatCurrency(studioTotals.totalPayrollOutstanding)}
-              </p>
-              <span className="text-[10px] text-rose-200/70">Crew compensation</span>
-            </div>
-
-            <div className="rounded-xl border border-white/5 bg-white/[0.03] p-3.5">
-              <span className="text-[10px] uppercase tracking-wider text-[#a08d96]">
-                Operating Expenses
-              </span>
-              <p className="mt-1 font-serif text-xl font-medium text-white">
-                {formatCurrency(studioTotals.totalOperatingExpenses)}
-              </p>
-              <span className="text-[10px] text-white/50">Direct & overhead</span>
-            </div>
-
-            <div className="rounded-xl border border-white/5 bg-[#762d40]/20 p-3.5 border-[#c56c7d]/30">
-              <span className="text-[10px] uppercase tracking-wider text-[#d9b98c]">
-                Est. Net Profit
-              </span>
-              <p
-                className={`mt-1 font-serif text-xl font-semibold ${studioTotals.estimatedNetProfit >= 0 ? "text-[#71d8aa]" : "text-rose-400"}`}
-              >
-                {formatCurrency(studioTotals.estimatedNetProfit)}
-              </p>
-              <span className="text-[10px] text-white/70">Accrual operational estimate</span>
-            </div>
-          </div>
-        </section>
-      )}
-
       {isAdmin && pendingRegistrationsCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-5 py-4">
           <div className="flex items-center gap-3">

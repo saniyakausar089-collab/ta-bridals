@@ -209,7 +209,7 @@ export function AdminNotificationCenter({
       }
     }
 
-    return list;
+    return list.filter((n) => n.targetSection !== "finance" && n.targetSection !== "availability");
   }, [
     pendingRegistrations,
     pendingAvailability,

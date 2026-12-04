@@ -6,10 +6,12 @@ import { Input } from "@/components/ui/input";
 import type { Tables } from "@/integrations/supabase/types";
 import {
   buildAttendanceViewRows,
+  formatKolkataTime,
   type AttendanceRecord,
   type AttendanceStatus,
   type AttendanceSummaryRow,
 } from "@/lib/attendance";
+import { getKolkataDateString } from "@/lib/shootStatus";
 
 type Shoot = Tables<"shoots">;
 type TeamMember = Tables<"team_members">;
@@ -25,6 +27,8 @@ interface AttendanceSectionProps {
   loading?: boolean;
   onCheckIn: (shoot: Shoot) => Promise<{ error?: string }>;
   onCheckOut: (shootId: string) => Promise<{ error?: string }>;
+  onMarkDailyPresent?: () => Promise<{ error?: string }>;
+  onDailyCheckOut?: () => Promise<{ error?: string }>;
   onAdminCorrect?: (params: {
     shoot: Shoot;
     teamMemberId: string;
@@ -69,6 +73,8 @@ export function AttendanceSection({
   loading = false,
   onCheckIn,
   onCheckOut,
+  onMarkDailyPresent,
+  onDailyCheckOut,
   onAdminCorrect,
 }: AttendanceSectionProps) {
   const [memberFilter, setMemberFilter] = useState<string>("all");
@@ -181,8 +187,124 @@ export function AttendanceSection({
     }
   }
 
+  const todayKolkata = getKolkataDateString();
+
+  const dailyRecords = useMemo(() => {
+    const filtered = records.filter((r) => r.shoot_id === null);
+    if (!isAdmin && currentWorker) {
+      return filtered.filter((r) => r.team_member_id === currentWorker.id);
+    }
+    if (isAdmin && memberFilter !== "all") {
+      return filtered.filter((r) => r.team_member_id === memberFilter);
+    }
+    return filtered;
+  }, [records, isAdmin, currentWorker, memberFilter]);
+
+  const todayDailyRecord = useMemo(() => {
+    if (!currentWorker) return null;
+    return (
+      records.find(
+        (r) =>
+          r.team_member_id === currentWorker.id &&
+          r.shoot_id === null &&
+          r.attendance_date === todayKolkata,
+      ) ?? null
+    );
+  }, [records, currentWorker, todayKolkata]);
+
+  async function handleMarkDailyPresent() {
+    if (!onMarkDailyPresent) return;
+    setBusyKey("daily-present");
+    setActionMessage(null);
+    const res = await onMarkDailyPresent();
+    setBusyKey(null);
+    if (res.error) {
+      setActionMessage({ type: "error", text: res.error });
+    } else {
+      setActionMessage({
+        type: "success",
+        text: `Marked Present for ${todayKolkata} (IST).`,
+      });
+    }
+  }
+
+  async function handleDailyCheckOutClick() {
+    if (!onDailyCheckOut) return;
+    setBusyKey("daily-out");
+    setActionMessage(null);
+    const res = await onDailyCheckOut();
+    setBusyKey(null);
+    if (res.error) {
+      setActionMessage({ type: "error", text: res.error });
+    } else {
+      setActionMessage({
+        type: "success",
+        text: `Checked out for ${todayKolkata} (IST).`,
+      });
+    }
+  }
+
   return (
     <div className="space-y-6">
+      {/* Daily Studio Attendance (Mark Present) for Team Members */}
+      {!isAdmin && currentWorker && onMarkDailyPresent && (
+        <section className="rounded-2xl border border-[#30282e] bg-[#151317] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
+                Daily Studio Attendance · {todayKolkata} (IST)
+              </p>
+              <h3 className="mt-1 font-serif text-xl text-[#f7f0ee]">
+                {currentWorker.full_name}
+              </h3>
+              <p className="mt-1 text-xs text-[#b8adb2]">
+                {todayDailyRecord?.check_in_at
+                  ? `Checked in at ${formatKolkataTime(todayDailyRecord.check_in_at)}${
+                      todayDailyRecord.check_out_at
+                        ? ` · Checked out at ${formatKolkataTime(todayDailyRecord.check_out_at)}`
+                        : ""
+                    }`
+                  : "Mark yourself present for today. Current date and time are recorded automatically."}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {!todayDailyRecord?.check_in_at ? (
+                <Button
+                  type="button"
+                  disabled={busyKey === "daily-present"}
+                  onClick={handleMarkDailyPresent}
+                  className="bg-[#c56c7d] text-[#0b0a0c] hover:bg-[#e7a0ad]"
+                >
+                  <CheckCircle2 className="mr-1.5 size-4" />
+                  {busyKey === "daily-present" ? "Recording..." : "Mark Present"}
+                </Button>
+              ) : (
+                <>
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300">
+                    <CheckCircle2 className="size-3.5" />
+                    Present Today
+                  </span>
+                  {onDailyCheckOut && !todayDailyRecord.check_out_at && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={busyKey === "daily-out"}
+                      onClick={handleDailyCheckOutClick}
+                      className="border-[#30282e] bg-[#1b181d] text-xs text-[#f7f0ee]"
+                    >
+                      <LogOut className="mr-1.5 size-3.5" />
+                      {busyKey === "daily-out" ? "Saving..." : "Check Out"}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* KPI Summary */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-xl border border-[#30282e] bg-[#151317] p-4">
@@ -412,6 +534,52 @@ export function AttendanceSection({
           </div>
         )}
       </section>
+
+      {/* Daily Studio Attendance History */}
+      {dailyRecords.length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-[#30282e] bg-[#151317] p-6">
+          <h3 className="mb-3 font-serif text-lg text-[#f7f0ee]">
+            Daily Presence History (IST)
+          </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#30282e] text-[#82767d]">
+                  <th className="py-2.5 font-medium">Date</th>
+                  {isAdmin && <th className="py-2.5 font-medium">Team Member</th>}
+                  <th className="py-2.5 font-medium">Check-In</th>
+                  <th className="py-2.5 font-medium">Check-Out</th>
+                  <th className="py-2.5 font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#242026]">
+                {dailyRecords.map((rec) => {
+                  const member = team.find((m) => m.id === rec.team_member_id);
+                  return (
+                    <tr key={rec.id} className="text-[#f7f0ee]">
+                      <td className="py-2.5 text-[#b8adb2]">{rec.attendance_date}</td>
+                      {isAdmin && (
+                        <td className="py-2.5 font-medium">
+                          {member?.full_name || "Team Member"}
+                        </td>
+                      )}
+                      <td className="py-2.5">{formatKolkataTime(rec.check_in_at)}</td>
+                      <td className="py-2.5">{formatKolkataTime(rec.check_out_at)}</td>
+                      <td className="py-2.5">
+                        <span
+                          className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-medium ${STATUS_BADGE_STYLES[rec.status]}`}
+                        >
+                          {rec.status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       {/* Admin Correction Modal */}
       {isAdmin && editingRow && (

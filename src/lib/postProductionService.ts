@@ -527,3 +527,76 @@ export function createRevisionEntry(params: {
     note: params.note,
   };
 }
+
+/**
+ * Strictly READ-ONLY loader for Team Portal Post-Production & Post-Production Calendar.
+ * - Does NOT mutate database or localStorage.
+ * - Strips owner/assignee member IDs so other team members' assignments are never exposed.
+ */
+export async function loadTeamPostProductionReadOnly(params: {
+  shoots: Shoot[];
+}): Promise<{
+  settings: PostProductionSettings;
+  events: PostProductionEventMeta[];
+  deliverables: PostProductionDeliverable[];
+}> {
+  let settings = DEFAULT_POST_PRODUCTION_SETTINGS;
+  let events: PostProductionEventMeta[] = [];
+  let deliverables: PostProductionDeliverable[] = [];
+
+  try {
+    const [settingsRes, eventsRes, delivRes] = await Promise.all([
+      (supabase.from("post_production_settings" as any) as any)
+        .select("*")
+        .eq("id", "default")
+        .maybeSingle(),
+      (supabase.from("post_production_events" as any) as any).select("*"),
+      (supabase.from("post_production_deliverables" as any) as any).select("*"),
+    ]);
+
+    if (
+      isMissingTableError(settingsRes.error) ||
+      isMissingTableError(eventsRes.error) ||
+      isMissingTableError(delivRes.error)
+    ) {
+      const local = readLocalStore();
+      settings = local.settings;
+      events = local.events;
+      deliverables = local.deliverables;
+    } else {
+      if (settingsRes.data) {
+        settings = {
+          ...DEFAULT_POST_PRODUCTION_SETTINGS,
+          ...settingsRes.data,
+          default_deliverables: Array.isArray(settingsRes.data.default_deliverables)
+            ? settingsRes.data.default_deliverables
+            : DEFAULT_POST_PRODUCTION_SETTINGS.default_deliverables,
+        };
+      }
+      events = (eventsRes.data ?? []) as PostProductionEventMeta[];
+      deliverables = ((delivRes.data ?? []) as any[]).map((d) => ({
+        ...d,
+        revision_history: Array.isArray(d.revision_history) ? d.revision_history : [],
+      }));
+    }
+  } catch {
+    const local = readLocalStore();
+    settings = local.settings;
+    events = local.events;
+    deliverables = local.deliverables;
+  }
+
+  const validShootIds = new Set(params.shoots.map((s) => s.id));
+  return {
+    settings,
+    events: events.filter((e) => validShootIds.has(e.shoot_id)),
+    deliverables: deliverables
+      .filter((d) => validShootIds.has(d.shoot_id))
+      .map((d) => ({
+        ...d,
+        owner_member_id: null,
+        submitted_by: null,
+        approved_by: null,
+      })),
+  };
+}
