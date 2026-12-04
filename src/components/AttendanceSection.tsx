@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { format, parseISO } from "date-fns";
-import { CheckCircle2, Clock3, LogIn, LogOut, Pencil, ShieldCheck, X } from "lucide-react";
+import { Clock3, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Tables } from "@/integrations/supabase/types";
@@ -25,10 +25,21 @@ interface AttendanceSectionProps {
   records: AttendanceRecord[];
   currentWorker: TeamMember | null;
   loading?: boolean;
-  onCheckIn: (shoot: Shoot) => Promise<{ error?: string }>;
-  onCheckOut: (shootId: string) => Promise<{ error?: string }>;
+  onCheckIn?: (shoot: Shoot) => Promise<{ error?: string }>;
+  onCheckOut?: (shootId: string) => Promise<{ error?: string }>;
   onMarkDailyPresent?: () => Promise<{ error?: string }>;
   onDailyCheckOut?: () => Promise<{ error?: string }>;
+  onAdminMarkAttendance?: (params: {
+    teamMemberId: string;
+    attendanceDate: string;
+    shoot: Shoot | null;
+    status: AttendanceStatus;
+    checkInAt: string | null;
+    checkOutAt: string | null;
+    adminNote: string | null;
+    recordId?: string;
+  }) => Promise<{ error?: string }>;
+  onAdminDeleteAttendance?: (recordId: string) => Promise<{ error?: string }>;
   onAdminCorrect?: (params: {
     shoot: Shoot;
     teamMemberId: string;
@@ -71,10 +82,8 @@ export function AttendanceSection({
   records,
   currentWorker,
   loading = false,
-  onCheckIn,
-  onCheckOut,
-  onMarkDailyPresent,
-  onDailyCheckOut,
+  onAdminMarkAttendance,
+  onAdminDeleteAttendance,
   onAdminCorrect,
 }: AttendanceSectionProps) {
   const [memberFilter, setMemberFilter] = useState<string>("all");
@@ -92,6 +101,18 @@ export function AttendanceSection({
   const [editCheckOut, setEditCheckOut] = useState<string>("");
   const [editNote, setEditNote] = useState<string>("");
   const [savingEdit, setSavingEdit] = useState(false);
+
+  // Admin mark/edit daily attendance modal state
+  const [markModalOpen, setMarkModalOpen] = useState(false);
+  const [markRecordId, setMarkRecordId] = useState<string | undefined>(undefined);
+  const [markMemberId, setMarkMemberId] = useState<string>("");
+  const [markDate, setMarkDate] = useState<string>(getKolkataDateString());
+  const [markShootId, setMarkShootId] = useState<string>("");
+  const [markStatus, setMarkStatus] = useState<AttendanceStatus>("Present");
+  const [markCheckIn, setMarkCheckIn] = useState<string>("09:00");
+  const [markCheckOut, setMarkCheckOut] = useState<string>("");
+  const [markNote, setMarkNote] = useState<string>("");
+  const [savingMark, setSavingMark] = useState(false);
 
   const rows = useMemo(() => {
     return buildAttendanceViewRows({
@@ -124,42 +145,83 @@ export function AttendanceSection({
     };
   }, [shoots, team, assignments, records, isAdmin, currentWorker]);
 
-  async function handleSelfCheckIn(shoot: Shoot) {
-    setBusyKey(`in-${shoot.id}`);
-    setActionMessage(null);
-    const res = await onCheckIn(shoot);
-    setBusyKey(null);
-    if (res.error) {
-      setActionMessage({ type: "error", text: res.error });
-    } else {
-      setActionMessage({
-        type: "success",
-        text: `Checked in for ${shoot.couple_name} (${shoot.event_type}).`,
-      });
-    }
-  }
-
-  async function handleSelfCheckOut(shoot: Shoot) {
-    setBusyKey(`out-${shoot.id}`);
-    setActionMessage(null);
-    const res = await onCheckOut(shoot.id);
-    setBusyKey(null);
-    if (res.error) {
-      setActionMessage({ type: "error", text: res.error });
-    } else {
-      setActionMessage({
-        type: "success",
-        text: `Checked out for ${shoot.couple_name} (${shoot.event_type}).`,
-      });
-    }
-  }
-
   function openAdminEdit(row: AttendanceSummaryRow) {
     setEditingRow(row);
     setEditStatus(row.effectiveStatus);
     setEditCheckIn(toKolkataInputTime(row.record?.check_in_at));
     setEditCheckOut(toKolkataInputTime(row.record?.check_out_at));
     setEditNote(row.record?.admin_note || "");
+  }
+
+  function openAdminMarkNew() {
+    if (!isAdmin) return;
+    setMarkRecordId(undefined);
+    setMarkMemberId(team[0]?.id || "");
+    setMarkDate(getKolkataDateString());
+    setMarkShootId("");
+    setMarkStatus("Present");
+    setMarkCheckIn("09:00");
+    setMarkCheckOut("");
+    setMarkNote("");
+    setMarkModalOpen(true);
+  }
+
+  function openAdminEditDaily(rec: AttendanceRecord) {
+    if (!isAdmin) return;
+    setMarkRecordId(rec.id);
+    setMarkMemberId(rec.team_member_id);
+    setMarkDate(rec.attendance_date);
+    setMarkShootId(rec.shoot_id || "");
+    setMarkStatus(rec.status);
+    setMarkCheckIn(toKolkataInputTime(rec.check_in_at));
+    setMarkCheckOut(toKolkataInputTime(rec.check_out_at));
+    setMarkNote(rec.admin_note || "");
+    setMarkModalOpen(true);
+  }
+
+  async function handleSaveMark(e: React.FormEvent) {
+    e.preventDefault();
+    if (!isAdmin || !onAdminMarkAttendance || !markMemberId) return;
+    setSavingMark(true);
+    setActionMessage(null);
+    const selectedShoot = markShootId ? shoots.find((s) => s.id === markShootId) ?? null : null;
+    const effectiveDate = selectedShoot ? selectedShoot.event_date : markDate;
+    const res = await onAdminMarkAttendance({
+      teamMemberId: markMemberId,
+      attendanceDate: effectiveDate,
+      shoot: selectedShoot,
+      status: markStatus,
+      checkInAt: fromKolkataInputTime(effectiveDate, markCheckIn),
+      checkOutAt: fromKolkataInputTime(effectiveDate, markCheckOut),
+      adminNote: markNote.trim() || null,
+      recordId: markRecordId,
+    });
+    setSavingMark(false);
+    if (res.error) {
+      setActionMessage({ type: "error", text: res.error });
+    } else {
+      setActionMessage({
+        type: "success",
+        text: "Attendance record saved.",
+      });
+      setMarkModalOpen(false);
+    }
+  }
+
+  async function handleDeleteRecord(recordId: string) {
+    if (!isAdmin || !onAdminDeleteAttendance) return;
+    setBusyKey(`del-${recordId}`);
+    setActionMessage(null);
+    const res = await onAdminDeleteAttendance(recordId);
+    setBusyKey(null);
+    if (res.error) {
+      setActionMessage({ type: "error", text: res.error });
+    } else {
+      setActionMessage({
+        type: "success",
+        text: "Attendance record deleted.",
+      });
+    }
   }
 
   async function handleSaveCorrection(e: React.FormEvent) {
@@ -187,8 +249,6 @@ export function AttendanceSection({
     }
   }
 
-  const todayKolkata = getKolkataDateString();
-
   const dailyRecords = useMemo(() => {
     const filtered = records.filter((r) => r.shoot_id === null);
     if (!isAdmin && currentWorker) {
@@ -200,111 +260,8 @@ export function AttendanceSection({
     return filtered;
   }, [records, isAdmin, currentWorker, memberFilter]);
 
-  const todayDailyRecord = useMemo(() => {
-    if (!currentWorker) return null;
-    return (
-      records.find(
-        (r) =>
-          r.team_member_id === currentWorker.id &&
-          r.shoot_id === null &&
-          r.attendance_date === todayKolkata,
-      ) ?? null
-    );
-  }, [records, currentWorker, todayKolkata]);
-
-  async function handleMarkDailyPresent() {
-    if (!onMarkDailyPresent) return;
-    setBusyKey("daily-present");
-    setActionMessage(null);
-    const res = await onMarkDailyPresent();
-    setBusyKey(null);
-    if (res.error) {
-      setActionMessage({ type: "error", text: res.error });
-    } else {
-      setActionMessage({
-        type: "success",
-        text: `Marked Present for ${todayKolkata} (IST).`,
-      });
-    }
-  }
-
-  async function handleDailyCheckOutClick() {
-    if (!onDailyCheckOut) return;
-    setBusyKey("daily-out");
-    setActionMessage(null);
-    const res = await onDailyCheckOut();
-    setBusyKey(null);
-    if (res.error) {
-      setActionMessage({ type: "error", text: res.error });
-    } else {
-      setActionMessage({
-        type: "success",
-        text: `Checked out for ${todayKolkata} (IST).`,
-      });
-    }
-  }
-
   return (
     <div className="space-y-6">
-      {/* Daily Studio Attendance (Mark Present) for Team Members */}
-      {!isAdmin && currentWorker && onMarkDailyPresent && (
-        <section className="rounded-2xl border border-[#30282e] bg-[#151317] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
-                Daily Studio Attendance · {todayKolkata} (IST)
-              </p>
-              <h3 className="mt-1 font-serif text-xl text-[#f7f0ee]">
-                {currentWorker.full_name}
-              </h3>
-              <p className="mt-1 text-xs text-[#b8adb2]">
-                {todayDailyRecord?.check_in_at
-                  ? `Checked in at ${formatKolkataTime(todayDailyRecord.check_in_at)}${
-                      todayDailyRecord.check_out_at
-                        ? ` · Checked out at ${formatKolkataTime(todayDailyRecord.check_out_at)}`
-                        : ""
-                    }`
-                  : "Mark yourself present for today. Current date and time are recorded automatically."}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {!todayDailyRecord?.check_in_at ? (
-                <Button
-                  type="button"
-                  disabled={busyKey === "daily-present"}
-                  onClick={handleMarkDailyPresent}
-                  className="bg-[#c56c7d] text-[#0b0a0c] hover:bg-[#e7a0ad]"
-                >
-                  <CheckCircle2 className="mr-1.5 size-4" />
-                  {busyKey === "daily-present" ? "Recording..." : "Mark Present"}
-                </Button>
-              ) : (
-                <>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300">
-                    <CheckCircle2 className="size-3.5" />
-                    Present Today
-                  </span>
-                  {onDailyCheckOut && !todayDailyRecord.check_out_at && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={busyKey === "daily-out"}
-                      onClick={handleDailyCheckOutClick}
-                      className="border-[#30282e] bg-[#1b181d] text-xs text-[#f7f0ee]"
-                    >
-                      <LogOut className="mr-1.5 size-3.5" />
-                      {busyKey === "daily-out" ? "Saving..." : "Check Out"}
-                    </Button>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
       {/* KPI Summary */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-xl border border-[#30282e] bg-[#151317] p-4">
@@ -393,6 +350,17 @@ export function AttendanceSection({
             <option value="Absent">Absent</option>
             <option value="Not Marked">Not Marked</option>
           </select>
+          {isAdmin && onAdminMarkAttendance && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={openAdminMarkNew}
+              className="bg-[#c56c7d] text-xs font-medium text-[#0b0a0c] hover:bg-[#e7a0ad]"
+            >
+              <Plus className="mr-1 size-3.5" />
+              Mark Attendance
+            </Button>
+          )}
         </div>
       </div>
 
@@ -419,7 +387,7 @@ export function AttendanceSection({
                   <th className="py-2.5 font-medium">Difference</th>
                   <th className="py-2.5 font-medium">Check-Out</th>
                   <th className="py-2.5 font-medium">Status</th>
-                  <th className="py-2.5 text-right font-medium">Action</th>
+                  {isAdmin && <th className="py-2.5 text-right font-medium">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#242026]">
@@ -431,8 +399,6 @@ export function AttendanceSection({
                   } catch {
                     formattedDate = row.shoot.event_date;
                   }
-                  const hasCheckedIn = Boolean(row.record?.check_in_at);
-                  const hasCheckedOut = Boolean(row.record?.check_out_at);
 
                   return (
                     <tr key={key} className="hover:bg-[#1b181d]">
@@ -488,44 +454,34 @@ export function AttendanceSection({
                           )}
                         </div>
                       </td>
-                      <td className="py-3 text-right whitespace-nowrap">
-                        {isAdmin ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => openAdminEdit(row)}
-                            className="h-7 gap-1 border-[#30282e] bg-[#1b181d] px-2.5 text-[11px] text-[#e7a0ad] hover:bg-[#252026]"
-                          >
-                            <Pencil className="size-3" /> Edit
-                          </Button>
-                        ) : !hasCheckedIn ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            disabled={busyKey === `in-${row.shoot.id}`}
-                            onClick={() => void handleSelfCheckIn(row.shoot)}
-                            className="h-7 gap-1 bg-[#762d40] px-2.5 text-[11px] text-white hover:bg-[#c56c7d]"
-                          >
-                            <LogIn className="size-3" /> Check In
-                          </Button>
-                        ) : !hasCheckedOut ? (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={busyKey === `out-${row.shoot.id}`}
-                            onClick={() => void handleSelfCheckOut(row.shoot)}
-                            className="h-7 gap-1 border-[#d9b98c]/40 bg-[#1b181d] px-2.5 text-[11px] text-[#d9b98c] hover:bg-[#252026]"
-                          >
-                            <LogOut className="size-3" /> Check Out
-                          </Button>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
-                            <CheckCircle2 className="size-3" /> Complete
-                          </span>
-                        )}
-                      </td>
+                      {isAdmin && (
+                        <td className="py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openAdminEdit(row)}
+                              className="h-7 gap-1 border-[#30282e] bg-[#1b181d] px-2.5 text-[11px] text-[#e7a0ad] hover:bg-[#252026]"
+                            >
+                              <Pencil className="size-3" /> Edit
+                            </Button>
+                            {row.record && onAdminDeleteAttendance && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busyKey === `del-${row.record.id}`}
+                                onClick={() => void handleDeleteRecord(row.record!.id)}
+                                className="h-7 gap-1 border-rose-500/30 bg-[#1b181d] px-2 text-[11px] text-rose-300 hover:bg-rose-500/10"
+                                aria-label="Delete record"
+                              >
+                                <Trash2 className="size-3" />
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -550,6 +506,7 @@ export function AttendanceSection({
                   <th className="py-2.5 font-medium">Check-In</th>
                   <th className="py-2.5 font-medium">Check-Out</th>
                   <th className="py-2.5 font-medium">Status</th>
+                  {isAdmin && <th className="py-2.5 text-right font-medium">Action</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#242026]">
@@ -572,6 +529,36 @@ export function AttendanceSection({
                           {rec.status}
                         </span>
                       </td>
+                      {isAdmin && (
+                        <td className="py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {onAdminMarkAttendance && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => openAdminEditDaily(rec)}
+                                className="h-7 gap-1 border-[#30282e] bg-[#1b181d] px-2.5 text-[11px] text-[#e7a0ad]"
+                              >
+                                <Pencil className="size-3" /> Edit
+                              </Button>
+                            )}
+                            {onAdminDeleteAttendance && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busyKey === `del-${rec.id}`}
+                                onClick={() => void handleDeleteRecord(rec.id)}
+                                className="h-7 gap-1 border-rose-500/30 bg-[#1b181d] px-2 text-[11px] text-rose-300"
+                                aria-label="Delete daily record"
+                              >
+                                <Trash2 className="size-3" />
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -579,6 +566,148 @@ export function AttendanceSection({
             </table>
           </div>
         </section>
+      )}
+
+      {/* Admin Mark / Edit Attendance Modal */}
+      {isAdmin && markModalOpen && (
+        <div
+          className="studio-modal-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setMarkModalOpen(false);
+          }}
+        >
+          <section
+            className="studio-modal max-w-md"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="attendance-mark-title"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
+                  ADMIN ATTENDANCE MANAGEMENT
+                </p>
+                <h2 id="attendance-mark-title" className="mt-1 font-serif text-2xl text-[#f7f0ee]">
+                  {markRecordId ? "Edit Attendance Record" : "Mark Team Attendance"}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMarkModalOpen(false)}
+                className="rounded p-1 text-[#82767d] hover:text-[#f7f0ee]"
+                aria-label="Close mark modal"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveMark(e)} className="mt-5 space-y-4">
+              <div>
+                <label className="mb-1 block text-xs text-[#b8adb2]">Team Member</label>
+                <select
+                  aria-label="Mark team member"
+                  value={markMemberId}
+                  onChange={(e) => setMarkMemberId(e.target.value)}
+                  className="w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-3 py-2 text-xs text-[#f7f0ee]"
+                >
+                  {team.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.full_name} ({m.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs text-[#b8adb2]">Date</label>
+                  <Input
+                    type="date"
+                    value={markDate}
+                    onChange={(e) => setMarkDate(e.target.value)}
+                    className="border-[#30282e] bg-[#1b181d] text-xs text-[#f7f0ee]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-[#b8adb2]">Status</label>
+                  <select
+                    aria-label="Mark status"
+                    value={markStatus}
+                    onChange={(e) => setMarkStatus(e.target.value as AttendanceStatus)}
+                    className="w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-3 py-2 text-xs text-[#f7f0ee]"
+                  >
+                    <option value="Present">Present</option>
+                    <option value="Late">Late</option>
+                    <option value="Absent">Absent</option>
+                    <option value="Not Marked">Not Marked</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-[#b8adb2]">Event (Optional)</label>
+                <select
+                  aria-label="Mark event"
+                  value={markShootId}
+                  onChange={(e) => setMarkShootId(e.target.value)}
+                  className="w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-3 py-2 text-xs text-[#f7f0ee]"
+                >
+                  <option value="">Daily Studio Attendance</option>
+                  {shoots.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.couple_name} · {s.event_type} ({s.event_date})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs text-[#b8adb2]">Check-In (IST)</label>
+                  <Input
+                    type="time"
+                    value={markCheckIn}
+                    onChange={(e) => setMarkCheckIn(e.target.value)}
+                    className="border-[#30282e] bg-[#1b181d] text-xs text-[#f7f0ee]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-[#b8adb2]">Check-Out (IST)</label>
+                  <Input
+                    type="time"
+                    value={markCheckOut}
+                    onChange={(e) => setMarkCheckOut(e.target.value)}
+                    className="border-[#30282e] bg-[#1b181d] text-xs text-[#f7f0ee]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-[#b8adb2]">Admin Note</label>
+                <Input
+                  type="text"
+                  placeholder="Optional note..."
+                  value={markNote}
+                  onChange={(e) => setMarkNote(e.target.value)}
+                  className="border-[#30282e] bg-[#1b181d] text-xs text-[#f7f0ee]"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setMarkModalOpen(false)}
+                  className="border-[#30282e] bg-[#1b181d] text-xs text-[#b8adb2]"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={savingMark || !markMemberId}
+                  className="bg-[#c56c7d] text-xs text-[#0b0a0c] hover:bg-[#e7a0ad]"
+                >
+                  {savingMark ? "Saving..." : "Save Attendance"}
+                </Button>
+              </div>
+            </form>
+          </section>
+        </div>
       )}
 
       {/* Admin Correction Modal */}

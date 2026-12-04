@@ -120,6 +120,8 @@ import {
 import { AttendanceSection } from "@/components/AttendanceSection";
 import {
   adminCorrectAttendance,
+  adminDeleteAttendance,
+  adminMarkAttendance,
   fetchAttendanceRecords,
   recordDailyCheckOut,
   recordDailyPresentCheckIn,
@@ -1173,6 +1175,7 @@ function Index() {
     const res = await adminCorrectAttendance({
       ...params,
       adminUserId: session.user.id,
+      isAdmin,
     });
     if (res.record) {
       setAttendanceRecords((prev) => {
@@ -1184,6 +1187,46 @@ function Index() {
           ? prev.map((r, i) => (i === idx ? res.record! : r))
           : [res.record!, ...prev];
       });
+    }
+    return { error: res.error };
+  }
+
+  async function handleAdminMarkAttendance(params: {
+    teamMemberId: string;
+    attendanceDate: string;
+    shoot: Shoot | null;
+    status: AttendanceStatus;
+    checkInAt: string | null;
+    checkOutAt: string | null;
+    adminNote: string | null;
+    recordId?: string;
+  }): Promise<{ error?: string }> {
+    if (!isAdmin || !session?.user?.id) {
+      return { error: "Only administrators can manage attendance records." };
+    }
+    const res = await adminMarkAttendance({
+      ...params,
+      isAdmin,
+      adminUserId: session.user.id,
+    });
+    if (res.record) {
+      setAttendanceRecords((prev) => {
+        const idx = prev.findIndex((r) => r.id === res.record!.id);
+        return idx >= 0
+          ? prev.map((r, i) => (i === idx ? res.record! : r))
+          : [res.record!, ...prev];
+      });
+    }
+    return { error: res.error };
+  }
+
+  async function handleAdminDeleteAttendance(recordId: string): Promise<{ error?: string }> {
+    if (!isAdmin || !session?.user?.id) {
+      return { error: "Only administrators can delete attendance records." };
+    }
+    const res = await adminDeleteAttendance({ isAdmin, recordId });
+    if (!res.error) {
+      setAttendanceRecords((prev) => prev.filter((r) => r.id !== recordId));
     }
     return { error: res.error };
   }
@@ -1273,6 +1316,8 @@ function Index() {
       onMarkDailyPresent={handleMarkDailyPresent}
       onDailyCheckOut={handleDailyCheckOut}
       onAdminCorrectAttendance={handleAdminCorrectAttendance}
+      onAdminMarkAttendance={handleAdminMarkAttendance}
+      onAdminDeleteAttendance={handleAdminDeleteAttendance}
     />
   );
 }
@@ -2012,6 +2057,8 @@ function Workspace({
   onCheckIn,
   onCheckOut,
   onAdminCorrectAttendance,
+  onAdminMarkAttendance,
+  onAdminDeleteAttendance,
 }: {
   section: Section;
   onSectionChange: (section: Section) => void;
@@ -2073,6 +2120,17 @@ function Workspace({
     checkOutAt: string | null;
     adminNote: string | null;
   }) => Promise<{ error?: string }>;
+  onAdminMarkAttendance?: (params: {
+    teamMemberId: string;
+    attendanceDate: string;
+    shoot: Shoot | null;
+    status: AttendanceStatus;
+    checkInAt: string | null;
+    checkOutAt: string | null;
+    adminNote: string | null;
+    recordId?: string;
+  }) => Promise<{ error?: string }>;
+  onAdminDeleteAttendance?: (recordId: string) => Promise<{ error?: string }>;
 }) {
   const currentWorker = useMemo(() => {
     if (isAdmin || (!currentUserId && !currentUserEmail)) return null;
@@ -2501,11 +2559,9 @@ function Workspace({
               records={attendanceRecords}
               currentWorker={currentWorker}
               loading={loading}
-              onCheckIn={onCheckIn || (async () => ({ error: "Unavailable" }))}
-              onCheckOut={onCheckOut || (async () => ({ error: "Unavailable" }))}
-              onMarkDailyPresent={onMarkDailyPresent}
-              onDailyCheckOut={onDailyCheckOut}
-              onAdminCorrect={onAdminCorrectAttendance}
+              onAdminCorrect={isAdmin ? onAdminCorrectAttendance : undefined}
+              onAdminMarkAttendance={isAdmin ? onAdminMarkAttendance : undefined}
+              onAdminDeleteAttendance={isAdmin ? onAdminDeleteAttendance : undefined}
             />
           ) : section === "analytics" && isAdmin ? (
             <AnalyticsSection shoots={shoots} team={team} assignments={assignments} />

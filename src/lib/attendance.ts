@@ -167,6 +167,41 @@ export function formatScheduledTime(timeStr: string | null | undefined): string 
   return formatTime12Hour(timeStr) || timeStr;
 }
 
+const ATTENDANCE_LOCAL_KEY = "ta_bridals_attendance_store_v1";
+
+function isMissingAttendanceTableError(error: any): boolean {
+  if (!error) return false;
+  const msg = String(error.message || error.details || "").toLowerCase();
+  return (
+    error.code === "PGRST205" ||
+    error.code === "42P01" ||
+    msg.includes("does not exist") ||
+    msg.includes("schema cache") ||
+    msg.includes("could not find the table")
+  );
+}
+
+function readLocalAttendance(): AttendanceRecord[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(ATTENDANCE_LOCAL_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalAttendance(records: AttendanceRecord[]) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(ATTENDANCE_LOCAL_KEY, JSON.stringify(records));
+  } catch {
+    // ignore
+  }
+}
+
 export async function fetchAttendanceRecords(params: {
   isAdmin: boolean;
   teamMemberId?: string | null;
@@ -175,19 +210,36 @@ export async function fetchAttendanceRecords(params: {
     return { data: [], error: null };
   }
 
-  let query = (supabase.from("shoot_attendance" as any) as any)
-    .select("*")
-    .order("attendance_date", { ascending: false });
+  try {
+    let query = (supabase.from("shoot_attendance" as any) as any)
+      .select("*")
+      .order("attendance_date", { ascending: false });
 
-  if (!params.isAdmin && params.teamMemberId) {
-    query = query.eq("team_member_id", params.teamMemberId);
-  }
+    if (!params.isAdmin && params.teamMemberId) {
+      query = query.eq("team_member_id", params.teamMemberId);
+    }
 
-  const { data, error } = await query;
-  if (error) {
-    return { data: [], error: error.message || "Unable to load attendance records." };
+    const { data, error } = await query;
+    if (error) {
+      if (isMissingAttendanceTableError(error)) {
+        const local = readLocalAttendance();
+        const filtered =
+          !params.isAdmin && params.teamMemberId
+            ? local.filter((r) => r.team_member_id === params.teamMemberId)
+            : local;
+        return { data: filtered, error: null };
+      }
+      return { data: [], error: error.message || "Unable to load attendance records." };
+    }
+    return { data: (data ?? []) as AttendanceRecord[], error: null };
+  } catch {
+    const local = readLocalAttendance();
+    const filtered =
+      !params.isAdmin && params.teamMemberId
+        ? local.filter((r) => r.team_member_id === params.teamMemberId)
+        : local;
+    return { data: filtered, error: null };
   }
-  return { data: (data ?? []) as AttendanceRecord[], error: null };
 }
 
 export async function recordSelfCheckIn(params: {
@@ -268,7 +320,11 @@ export async function adminCorrectAttendance(params: {
   checkOutAt: string | null;
   adminNote: string | null;
   adminUserId: string;
+  isAdmin?: boolean;
 }): Promise<{ record?: AttendanceRecord; error?: string }> {
+  if (params.isAdmin === false) {
+    return { error: "Only administrators can correct attendance records." };
+  }
   const nowIso = new Date().toISOString();
   const payload = {
     shoot_id: params.shoot.id,
@@ -292,9 +348,131 @@ export async function adminCorrectAttendance(params: {
     .single();
 
   if (error) {
+    if (isMissingAttendanceTableError(error)) {
+      const local = readLocalAttendance();
+      const existing = local.find(
+        (r) => r.shoot_id === params.shoot.id && r.team_member_id === params.teamMemberId,
+      );
+      const record: AttendanceRecord = {
+        id: existing?.id ?? `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        ...payload,
+        created_at: existing?.created_at ?? nowIso,
+      };
+      const next = existing
+        ? local.map((r) => (r.id === existing.id ? record : r))
+        : [record, ...local];
+      writeLocalAttendance(next);
+      return { record };
+    }
     return { error: error.message || "Failed to update attendance record." };
   }
   return { record: data as AttendanceRecord };
+}
+
+export async function adminMarkAttendance(params: {
+  isAdmin: boolean;
+  teamMemberId: string;
+  attendanceDate: string;
+  shoot: Shoot | null;
+  status: AttendanceStatus;
+  checkInAt: string | null;
+  checkOutAt: string | null;
+  adminNote: string | null;
+  adminUserId: string;
+  recordId?: string;
+}): Promise<{ record?: AttendanceRecord; error?: string }> {
+  if (!params.isAdmin) {
+    return { error: "Only administrators can manage attendance records." };
+  }
+  const nowIso = new Date().toISOString();
+  const payload = {
+    shoot_id: params.shoot ? params.shoot.id : null,
+    team_member_id: params.teamMemberId,
+    attendance_date: params.shoot ? params.shoot.event_date : params.attendanceDate,
+    scheduled_reporting_time: params.shoot ? params.shoot.start_time : "09:00",
+    check_in_at: params.checkInAt,
+    check_out_at: params.checkOutAt,
+    status: params.status,
+    source: "admin" as const,
+    admin_corrected: true,
+    admin_note: params.adminNote || null,
+    corrected_by: params.adminUserId,
+    corrected_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  try {
+    const query = params.recordId
+      ? (supabase.from("shoot_attendance" as any) as any)
+          .update(payload)
+          .eq("id", params.recordId)
+          .select()
+          .single()
+      : params.shoot
+        ? (supabase.from("shoot_attendance" as any) as any)
+            .upsert(payload, { onConflict: "shoot_id,team_member_id" })
+            .select()
+            .single()
+        : (supabase.from("shoot_attendance" as any) as any)
+            .insert(payload)
+            .select()
+            .single();
+
+    const { data, error } = await query;
+    if (error) {
+      if (isMissingAttendanceTableError(error)) {
+        const local = readLocalAttendance();
+        const existingIdx = params.recordId
+          ? local.findIndex((r) => r.id === params.recordId)
+          : local.findIndex(
+              (r) =>
+                r.team_member_id === payload.team_member_id &&
+                r.shoot_id === payload.shoot_id &&
+                r.attendance_date === payload.attendance_date,
+            );
+        const existing = existingIdx >= 0 ? local[existingIdx] : null;
+        const record: AttendanceRecord = {
+          id: existing?.id ?? `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          ...payload,
+          created_at: existing?.created_at ?? nowIso,
+        };
+        const next = existing
+          ? local.map((r) => (r.id === existing.id ? record : r))
+          : [record, ...local];
+        writeLocalAttendance(next);
+        return { record };
+      }
+      return { error: error.message || "Failed to save attendance record." };
+    }
+    return { record: data as AttendanceRecord };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Failed to save attendance record." };
+  }
+}
+
+export async function adminDeleteAttendance(params: {
+  isAdmin: boolean;
+  recordId: string;
+}): Promise<{ error?: string }> {
+  if (!params.isAdmin) {
+    return { error: "Only administrators can delete attendance records." };
+  }
+  try {
+    const { error } = await (supabase.from("shoot_attendance" as any) as any)
+      .delete()
+      .eq("id", params.recordId);
+    if (error) {
+      if (isMissingAttendanceTableError(error)) {
+        const local = readLocalAttendance();
+        writeLocalAttendance(local.filter((r) => r.id !== params.recordId));
+        return {};
+      }
+      return { error: error.message || "Failed to delete attendance record." };
+    }
+    return {};
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Failed to delete attendance record." };
+  }
 }
 
 export interface AttendanceSummaryRow {

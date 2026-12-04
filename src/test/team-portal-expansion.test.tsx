@@ -6,7 +6,12 @@ import { TeamPostProductionCalendarView } from "@/components/team-portal/TeamPos
 import { TeamSongLibraryView } from "@/components/team-portal/TeamSongLibraryView";
 import { AttendanceSection } from "@/components/AttendanceSection";
 import { AdminNotificationCenter } from "@/components/AdminNotificationCenter";
-import { validateDailyPresentCheckIn, type AttendanceRecord } from "@/lib/attendance";
+import {
+  adminCorrectAttendance,
+  adminDeleteAttendance,
+  adminMarkAttendance,
+  type AttendanceRecord,
+} from "@/lib/attendance";
 import type { Shoot, TeamMember } from "@/lib/postProduction";
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -191,63 +196,90 @@ describe("Team Portal Expansion & Admin Access Update", () => {
     expect(screen.getByRole("button", { name: "day" })).toBeInTheDocument();
   });
 
-  it("validates daily Mark Present check-in and prevents duplicate check-ins on the same day", () => {
-    const now = new Date("2026-12-04T10:00:00+05:30");
-    const first = validateDailyPresentCheckIn({
+  it("enforces Admin-only attendance management at the service layer", async () => {
+    const markRes = await adminMarkAttendance({
+      isAdmin: false,
       teamMemberId: "worker-1",
-      existingRecords: [],
-      now,
+      attendanceDate: "2026-12-04",
+      shoot: null,
+      status: "Present",
+      checkInAt: "2026-12-04T03:30:00.000Z",
+      checkOutAt: null,
+      adminNote: null,
+      adminUserId: "user-aarav",
     });
-    expect(first).toEqual({ valid: true, todayDate: "2026-12-04" });
+    expect(markRes.error).toMatch(/Only administrators/i);
 
-    const existing: AttendanceRecord[] = [
-      {
-        id: "att-1",
-        shoot_id: null,
-        team_member_id: "worker-1",
-        attendance_date: "2026-12-04",
-        scheduled_reporting_time: "09:00",
-        check_in_at: now.toISOString(),
-        check_out_at: null,
-        status: "Present",
-        source: "self",
-        admin_corrected: false,
-        admin_note: null,
-        corrected_by: null,
-        corrected_at: null,
-        created_at: now.toISOString(),
-        updated_at: now.toISOString(),
-      },
-    ];
+    const delRes = await adminDeleteAttendance({ isAdmin: false, recordId: "att-1" });
+    expect(delRes.error).toMatch(/Only administrators/i);
 
-    const duplicate = validateDailyPresentCheckIn({
+    const corrRes = await adminCorrectAttendance({
+      isAdmin: false,
+      shoot: sampleShoots[0],
       teamMemberId: "worker-1",
-      existingRecords: existing,
-      now,
+      status: "Present",
+      checkInAt: null,
+      checkOutAt: null,
+      adminNote: null,
+      adminUserId: "user-aarav",
     });
-    expect(duplicate.valid).toBe(false);
+    expect(corrRes.error).toMatch(/Only administrators/i);
   });
 
-  it("renders Mark Present button in AttendanceSection for team members", () => {
-    const onMarkDailyPresent = vi.fn(async () => ({}));
-    render(
+  it("renders AttendanceSection strictly read-only for Team Members and full CRUD for Admin", () => {
+    const sampleRecord: AttendanceRecord = {
+      id: "att-daily-1",
+      shoot_id: null,
+      team_member_id: "worker-1",
+      attendance_date: "2026-12-04",
+      scheduled_reporting_time: "09:00",
+      check_in_at: "2026-12-04T03:30:00.000Z",
+      check_out_at: null,
+      status: "Present",
+      source: "admin",
+      admin_corrected: true,
+      admin_note: null,
+      corrected_by: "admin-1",
+      corrected_at: "2026-12-04T03:30:00.000Z",
+      created_at: "2026-12-04T03:30:00.000Z",
+      updated_at: "2026-12-04T03:30:00.000Z",
+    };
+
+    const { unmount } = render(
       <AttendanceSection
         isAdmin={false}
         shoots={[]}
         team={[sampleWorker]}
         assignments={[]}
-        records={[]}
+        records={[sampleRecord]}
         currentWorker={sampleWorker}
-        onCheckIn={async () => ({})}
-        onCheckOut={async () => ({})}
-        onMarkDailyPresent={onMarkDailyPresent}
       />,
     );
 
-    const btn = screen.getByRole("button", { name: /Mark Present/i });
-    expect(btn).toBeInTheDocument();
-    fireEvent.click(btn);
-    expect(onMarkDailyPresent).toHaveBeenCalledTimes(1);
+    // Team Member sees their own attendance history, with ZERO mark/check-in/edit/delete controls
+    expect(screen.getByText("2026-12-04")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Mark Present|Check In|Check Out|Edit|Mark Attendance/i })).not.toBeInTheDocument();
+
+    unmount();
+
+    // Admin sees Mark Attendance, Edit, and Delete controls
+    render(
+      <AttendanceSection
+        isAdmin={true}
+        shoots={sampleShoots}
+        team={[sampleWorker]}
+        assignments={[]}
+        records={[sampleRecord]}
+        currentWorker={null}
+        onAdminMarkAttendance={async () => ({})}
+        onAdminDeleteAttendance={async () => ({})}
+        onAdminCorrect={async () => ({})}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /Mark Attendance/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Edit/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Delete daily record/i })).toBeInTheDocument();
   });
 
   it("renders TeamSongLibraryView with empty state message when no songs are selected", async () => {
