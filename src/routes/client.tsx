@@ -32,6 +32,7 @@ import { Input } from "@/components/ui/input";
 import { AccountSettingsModal } from "@/components/AccountSettingsModal";
 import { ClientSongPortalExperience } from "@/components/client-portal/ClientSongPortalExperience";
 import { songLibraryConfig } from "@/config/songLibraryConfig";
+import { supabase } from "@/integrations/supabase/client";
 import { sanitizeMobileInput, validateIndianMobile } from "@/lib/phoneAuth";
 import {
   clientLogin,
@@ -107,13 +108,41 @@ function ClientRouteComponent() {
   const [signupPassword, setSignupPassword] = useState<string>("");
   const [confirmPassword, setConfirmPassword] = useState<string>("");
 
-  // Restore session on mount
+  // Restore session on mount and subscribe to auth state changes
   useEffect(() => {
+    let active = true;
     void (async () => {
       const current = await restoreClientSession();
-      setSession(current);
-      setLoading(false);
+      if (active) {
+        setSession(current);
+        setLoading(false);
+      }
     })();
+
+    if (songLibraryConfig.isMockMode) {
+      return () => {
+        active = false;
+      };
+    }
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event) => {
+      if (!active) return;
+      if (event === "SIGNED_OUT") {
+        setSession(null);
+      } else if (event === "TOKEN_REFRESHED" || event === "USER_UPDATED") {
+        void (async () => {
+          const current = await restoreClientSession();
+          if (active) {
+            setSession(current);
+          }
+        })();
+      }
+    });
+
+    return () => {
+      active = false;
+      authListener.subscription.unsubscribe();
+    };
   }, []);
 
   // Quick fill helper for testing demo accounts
@@ -197,6 +226,12 @@ function ClientRouteComponent() {
       const updatedProfile = await restoreClientSession();
       if (updatedProfile) {
         setSession(updatedProfile);
+      } else if (!songLibraryConfig.isMockMode) {
+        setSession(null);
+        setMode("login");
+        setSuccessNotice(
+          "Please sign in with your mobile number or email to access your updated client portal."
+        );
       } else {
         const newStatus = await refreshClientStatus(session.id);
         setSession((prev) => (prev ? { ...prev, approvalStatus: newStatus } : null));

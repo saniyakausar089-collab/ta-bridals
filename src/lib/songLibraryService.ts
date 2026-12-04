@@ -432,7 +432,16 @@ export function getClientSession(): ClientProfile | null {
  */
 export async function restoreClientSession(): Promise<ClientProfile | null> {
   if (songLibraryConfig.isMockMode) {
-    return getClientSession();
+    const cached = getClientSession();
+    if (!cached) return null;
+    const latest = getStoredProfiles().find((p) => p.id === cached.id);
+    if (latest) {
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(latest));
+      }
+      return latest;
+    }
+    return cached;
   }
 
   try {
@@ -622,27 +631,32 @@ export async function clientLogin(
     }
 
     if (authError || !authUser) {
-      // Local stored profile fallback (for demo clients in preview)
-      const localMatched = getStoredProfiles().find((p) => {
-        if (isEmailInput) return p.email.toLowerCase() === raw.toLowerCase();
-        const d = (p.phone || "").replace(/\D/g, "");
-        return (
-          d &&
-          phoneDigits &&
-          (d === phoneDigits || d.endsWith(phoneDigits) || phoneDigits.endsWith(d))
-        );
+      const msg = (authError?.message || "").toLowerCase();
+      if (msg.includes("email not confirmed")) {
+        return {
+          success: false,
+          client: null,
+          error: "Please confirm your email address from the verification link sent to your inbox, then sign in again.",
+        };
+      }
+
+      // Demo account fallback ONLY for built-in demo accounts
+      const demoMatched = DEMO_CLIENT_ACCOUNTS.find((d) => {
+        if (isEmailInput) return d.profile.email.toLowerCase() === raw.toLowerCase();
+        const digits = (d.profile.phone || "").replace(/\D/g, "").slice(-10);
+        return digits && phoneDigits && digits === phoneDigits;
       });
-      if (localMatched && password.length >= 6) {
+      if (demoMatched && password === demoMatched.demoPasswordHint) {
         if (typeof window !== "undefined") {
-          sessionStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(localMatched));
+          sessionStorage.setItem(CLIENT_SESSION_KEY, JSON.stringify(demoMatched.profile));
         }
-        return { success: true, client: localMatched };
+        return { success: true, client: demoMatched.profile };
       }
 
       return {
         success: false,
         client: null,
-        error: "Invalid mobile number or password.",
+        error: authError?.message || "Invalid mobile number or password.",
       };
     }
 
@@ -790,7 +804,7 @@ export async function clientSignUp({
       fullName: trimmedName,
       partnerName: partnerName?.trim() || undefined,
       email: trimmedEmail,
-      phone: formattedPhone || trimmedPhone || undefined,
+      phone: normalizedPhone || undefined,
       weddingDate: weddingDate || undefined,
       approvalStatus: "pending",
       assignedLibraryId: null,
@@ -817,7 +831,7 @@ export async function clientSignUp({
         data: {
           full_name: trimmedName,
           partner_name: partnerName?.trim() || null,
-          phone: phone?.trim() || null,
+          phone: normalizedPhone || null,
           wedding_date: weddingDate || null,
           signup_type: "client",
         },
@@ -838,7 +852,7 @@ export async function clientSignUp({
         {
           id: authData.user.id,
           email: trimmedEmail,
-          phone: formattedPhone || trimmedPhone || null,
+          phone: normalizedPhone || null,
           full_name: trimmedName,
           partner_name: partnerName?.trim() || null,
           wedding_date: weddingDate || null,
@@ -855,7 +869,7 @@ export async function clientSignUp({
       fullName: trimmedName,
       partnerName: partnerName?.trim() || undefined,
       email: trimmedEmail,
-      phone: phone?.trim() || undefined,
+      phone: normalizedPhone || undefined,
       weddingDate: weddingDate || undefined,
       approvalStatus: "pending",
       assignedLibraryId: null,
@@ -1156,15 +1170,22 @@ export async function approveClient(
   }
 
   try {
-    const { error: profileError } = await (supabase as any)
+    const { data: updatedRows, error: profileError } = await (supabase as any)
       .from("client_profiles")
       .update({
         approval_status: "approved",
         rejection_reason: null,
       })
-      .eq("id", clientId);
+      .eq("id", clientId)
+      .select();
 
     if (profileError) return { success: false, error: profileError.message };
+    if (!updatedRows || updatedRows.length === 0) {
+      return {
+        success: false,
+        error: "Approval did not update the client profile. Please verify studio admin permissions.",
+      };
+    }
 
     const targetLibIds: string[] =
       libraryIds && libraryIds.length > 0 ? libraryIds : libraryId ? [libraryId] : [];
