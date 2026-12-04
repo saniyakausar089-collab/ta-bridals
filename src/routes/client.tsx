@@ -42,6 +42,7 @@ import {
   refreshClientStatus,
   getSongsByLibrary,
   getSongsByMultipleLibraries,
+  getAllSharedSongs,
   getSongPlaybackUrl,
   saveClientSelections,
   getClientSelections,
@@ -214,21 +215,14 @@ function ClientRouteComponent() {
     };
   }, [audioElement]);
 
-  // Load songs, custom song requests & existing selections when client is approved & assigned
+  // Load shared song library, custom song requests & existing selections when client is approved
   useEffect(() => {
-    const assignedIds =
-      session?.assignedLibraryIds && session.assignedLibraryIds.length > 0
-        ? session.assignedLibraryIds
-        : session?.assignedLibraryId
-          ? [session.assignedLibraryId]
-          : [];
-
-    if (session?.approvalStatus === "approved" && assignedIds.length > 0) {
+    if (session?.approvalStatus === "approved") {
       void (async () => {
         setLoadingSongs(true);
         try {
           const [loadedSongs, savedSelections, customSongs] = await Promise.all([
-            getSongsByMultipleLibraries(assignedIds),
+            getAllSharedSongs(),
             getClientSelections(session.id),
             getClientCustomSongRequests(session.id),
           ]);
@@ -236,7 +230,6 @@ function ClientRouteComponent() {
           setSelectedSongIds(new Set(savedSelections.map((s) => s.songId)));
           setCustomSongRequests(customSongs);
 
-          // Restore saved notes if cached
           if (typeof window !== "undefined") {
             try {
               const raw = localStorage.getItem("ta_bridals_mock_client_selections");
@@ -257,12 +250,7 @@ function ClientRouteComponent() {
         }
       })();
     }
-  }, [
-    session?.approvalStatus,
-    session?.assignedLibraryId,
-    session?.assignedLibraryIds?.join(","),
-    session?.id,
-  ]);
+  }, [session?.approvalStatus, session?.id]);
 
   // YouTube preview player state
   const [activeYouTubeVideoId, setActiveYouTubeVideoId] = useState<string | null>(null);
@@ -669,7 +657,7 @@ function ClientRouteComponent() {
                 <span className="font-semibold text-[#f7f0ee] text-right">
                   {session.assignedLibraryNames && session.assignedLibraryNames.length > 0
                     ? session.assignedLibraryNames.join(", ")
-                    : session.assignedLibraryName || "Pending Admin Library Assignment"}
+                    : session.assignedLibraryName || "Shared Studio Song Library"}
                 </span>
               </div>
               {session.weddingDate && (
@@ -680,49 +668,39 @@ function ClientRouteComponent() {
               )}
             </div>
 
-            {session.assignedLibraryId ||
-            (session.assignedLibraryIds && session.assignedLibraryIds.length > 0) ? (
-              <div className="mt-8 border-t border-[#30282e] pt-6 text-left">
-                <ClientSongPortalExperience
-                  session={session}
-                  songs={songs}
-                  loadingSongs={loadingSongs}
-                  selectedSongIds={selectedSongIds}
-                  onToggleSongSelect={handleToggleSongSelect}
-                  selectedLibraryFilter={selectedLibraryFilter}
-                  onSelectLibraryFilter={setSelectedLibraryFilter}
-                  playingSongId={playingSongId}
-                  onTogglePlay={(song) => void handleTogglePlay(song)}
-                  activeYouTubeVideoId={activeYouTubeVideoId}
-                  onOpenYouTube={(videoId) => {
-                    if (videoId && audioElement) audioElement.pause();
-                    if (videoId) setPlayingSongId(null);
-                    setActiveYouTubeVideoId(videoId);
-                  }}
-                  customSongRequests={customSongRequests}
-                  onAddCustomSong={async (params) => {
-                    if (!session?.id) return { success: false, error: "Not signed in." };
-                    const res = await addClientCustomSongRequest(session.id, params);
-                    if (res.success && res.customRequest) {
-                      setCustomSongRequests((prev) => [res.customRequest!, ...prev]);
-                    }
-                    return { success: res.success, error: res.error };
-                  }}
-                  clientSelectionNotes={clientSelectionNotes}
-                  onChangeNotes={setClientSelectionNotes}
-                  onSaveAllSelections={handleSaveAllSelections}
-                  savingSelections={savingSelections}
-                  selectionNotice={selectionNotice}
-                />
-              </div>
-            ) : (
-              <div className="mt-8 border-t border-[#30282e] pt-6">
-                <p className="text-xs text-stone-400">
-                  Your registration is verified. Your assigned song library will appear here once
-                  linked by studio admin.
-                </p>
-              </div>
-            )}
+            <div className="mt-8 border-t border-[#30282e] pt-6 text-left">
+              <ClientSongPortalExperience
+                session={session}
+                songs={songs}
+                loadingSongs={loadingSongs}
+                selectedSongIds={selectedSongIds}
+                onToggleSongSelect={handleToggleSongSelect}
+                selectedLibraryFilter={selectedLibraryFilter}
+                onSelectLibraryFilter={setSelectedLibraryFilter}
+                playingSongId={playingSongId}
+                onTogglePlay={(song) => void handleTogglePlay(song)}
+                activeYouTubeVideoId={activeYouTubeVideoId}
+                onOpenYouTube={(videoId) => {
+                  if (videoId && audioElement) audioElement.pause();
+                  if (videoId) setPlayingSongId(null);
+                  setActiveYouTubeVideoId(videoId);
+                }}
+                customSongRequests={customSongRequests}
+                onAddCustomSong={async (params) => {
+                  if (!session?.id) return { success: false, error: "Not signed in." };
+                  const res = await addClientCustomSongRequest(session.id, params);
+                  if (res.success && res.customRequest) {
+                    setCustomSongRequests((prev) => [res.customRequest!, ...prev]);
+                  }
+                  return { success: res.success, error: res.error };
+                }}
+                clientSelectionNotes={clientSelectionNotes}
+                onChangeNotes={setClientSelectionNotes}
+                onSaveAllSelections={handleSaveAllSelections}
+                savingSelections={savingSelections}
+                selectionNotice={selectionNotice}
+              />
+            </div>
           </div>
         </main>
       </div>

@@ -840,7 +840,7 @@ export function SongLibraryAdminSection() {
             Song Library & Client Approvals
           </h2>
           <p className="mt-0.5 text-xs text-[#b8adb2]">
-            Approve wedding clients, organize custom song libraries, and assign playlists.
+            Approve wedding clients, manage the shared song library, and view client song selections.
           </p>
         </div>
 
@@ -1080,96 +1080,13 @@ export function SongLibraryAdminSection() {
 
                           <td className="px-4 py-3.5">
                             {isApproved ? (
-                              <div className="space-y-1.5 min-w-[200px]">
-                                {client.assignedLibraryIds &&
-                                client.assignedLibraryIds.length > 0 ? (
-                                  <div className="flex flex-wrap gap-1">
-                                    {client.assignedLibraryIds.map((libId, idx) => {
-                                      const libObj = libraries.find((l) => l.id === libId);
-                                      const libName =
-                                        libObj?.name ||
-                                        client.assignedLibraryNames?.[idx] ||
-                                        "Library";
-                                      return (
-                                        <span
-                                          key={libId}
-                                          className="inline-flex items-center gap-1 rounded-md bg-[#1b181d] border border-[#30282e] px-2 py-0.5 text-xs text-[#f7f0ee]"
-                                        >
-                                          <span
-                                            className="font-medium truncate max-w-[130px]"
-                                            title={libName}
-                                          >
-                                            {libName}
-                                          </span>
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              void handleRemoveLibraryFromClient(client.id, libId)
-                                            }
-                                            className="rounded-full p-0.5 text-[#8a867c] hover:bg-[#252026] hover:text-rose-600 transition-colors"
-                                            title={`Remove ${libName}`}
-                                          >
-                                            <X className="size-3" />
-                                          </button>
-                                        </span>
-                                      );
-                                    })}
-                                  </div>
-                                ) : (
-                                  <span className="text-xs text-[#a09d93] italic">
-                                    No library assigned
-                                  </span>
-                                )}
-
-                                {libraries.filter(
-                                  (l) =>
-                                    !l.isArchived && !client.assignedLibraryIds?.includes(l.id),
-                                ).length > 0 && (
-                                  <select
-                                    value=""
-                                    onChange={(e) => {
-                                      if (e.target.value) {
-                                        void handleAddLibraryToClient(client.id, e.target.value);
-                                      }
-                                    }}
-                                    className="h-7 w-full max-w-[190px] rounded border border-dashed border-[#30282e] bg-[#1b181d] text-[#b8adb2] px-2 py-0.5 text-[11px] text-[#b8adb2] hover:border-[#344234] focus:outline-hidden"
-                                  >
-                                    <option value="" disabled>
-                                      + Assign library...
-                                    </option>
-                                    {libraries
-                                      .filter(
-                                        (l) =>
-                                          !l.isArchived &&
-                                          !client.assignedLibraryIds?.includes(l.id),
-                                      )
-                                      .map((lib) => (
-                                        <option key={lib.id} value={lib.id}>
-                                          {lib.name} ({lib.songCount} songs)
-                                        </option>
-                                      ))}
-                                  </select>
-                                )}
-                              </div>
+                              <span className="inline-flex items-center rounded-md border border-[#30282e] bg-[#1b181d] px-2.5 py-1 text-[11px] font-medium text-[#d9b98c]">
+                                Shared Studio Library
+                              </span>
                             ) : isPending ? (
-                              <select
-                                value={selectedLibraryMap[client.id] || libraries[0]?.id || ""}
-                                onChange={(e) =>
-                                  setSelectedLibraryMap((prev) => ({
-                                    ...prev,
-                                    [client.id]: e.target.value,
-                                  }))
-                                }
-                                className="h-8 rounded-lg border border-amber-200 bg-amber-50/50 px-2 py-1 text-xs text-amber-900 focus:border-amber-400 focus:outline-hidden"
-                              >
-                                {libraries
-                                  .filter((l) => !l.isArchived)
-                                  .map((lib) => (
-                                    <option key={lib.id} value={lib.id}>
-                                      Assign: {lib.name}
-                                    </option>
-                                  ))}
-                              </select>
+                              <span className="text-xs text-[#82767d]">
+                                Shared Library (upon approval)
+                              </span>
                             ) : (
                               <span className="text-[#a09d93]">None</span>
                             )}

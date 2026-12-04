@@ -2898,3 +2898,64 @@ export function extractYouTubeVideoId(input: string): string | null {
 
   return null;
 }
+
+/**
+ * SHARED LIBRARY: Fetch all active songs across non-archived libraries for approved clients.
+ * Does not require individual library assignment by Admin.
+ */
+export async function getAllSharedSongs(): Promise<SongItem[]> {
+  if (songLibraryConfig.isMockMode) {
+    const libs = await getSongLibraries(false);
+    const activeLibIds = new Set(libs.map((l) => l.id));
+    return getStoredSongs().filter((s) => activeLibIds.has(s.libraryId) && s.isActive !== false);
+  }
+
+  try {
+    const libs = await getSongLibraries(false);
+    const activeLibIds = libs.map((l) => l.id);
+    if (activeLibIds.length === 0) return [];
+
+    let { data, error } = await (supabase as any)
+      .from("songs")
+      .select("*")
+      .in("library_id", activeLibIds)
+      .eq("is_active", true)
+      .order("created_at", { ascending: false });
+
+    if (error && (error.message?.includes("is_active") || error.code === "42703")) {
+      const fallback = await (supabase as any)
+        .from("songs")
+        .select("*")
+        .in("library_id", activeLibIds)
+        .order("created_at", { ascending: false });
+      data = fallback.data;
+      error = fallback.error;
+    }
+
+    if (error) {
+      console.warn("Falling back to local shared songs:", error);
+      const activeSet = new Set(activeLibIds);
+      return getStoredSongs().filter((s) => activeSet.has(s.libraryId) && s.isActive !== false);
+    }
+
+    return (data || []).map((s: any) => ({
+      id: s.id,
+      title: s.title,
+      artist: s.artist || "Unknown Artist",
+      eventGroup: s.event_group as WeddingEventGroup,
+      durationSeconds: 210,
+      durationFormatted: "3:30",
+      libraryId: s.library_id,
+      audioFileName: s.audio_path || undefined,
+      youtubeVideoId: s.youtube_video_id || undefined,
+      channelName: s.channel_name || undefined,
+      thumbnailUrl: s.thumbnail_url || undefined,
+      youtubeUrl: s.youtube_url || undefined,
+      isActive: s.is_active ?? true,
+      createdAt: s.created_at,
+    }));
+  } catch (err) {
+    console.error("Failed to load shared songs, falling back to local cache:", err);
+    return getStoredSongs().filter((s) => s.isActive !== false);
+  }
+}
