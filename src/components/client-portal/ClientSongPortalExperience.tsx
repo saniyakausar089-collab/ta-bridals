@@ -9,6 +9,7 @@ import {
   Heart,
   Home,
   Languages,
+  Library,
   ListMusic,
   Music2,
   Pause,
@@ -32,6 +33,7 @@ import {
   type ClientSongSelectionItem,
   type SelectionPurpose,
   type SongItem,
+  type SongLibraryRecord,
   type WeddingEventGroup,
 } from "@/types/songLibrary";
 
@@ -47,6 +49,8 @@ function formatSeconds(sec: number): string {
 export interface ClientSongPortalExperienceProps {
   session: ClientProfile;
   songs: SongItem[];
+  libraries?: SongLibraryRecord[];
+  librariesError?: string;
   loadingSongs: boolean;
   onRefreshSongs?: () => void;
   selections?: ClientSongSelectionItem[];
@@ -97,6 +101,8 @@ export interface ClientSongPortalExperienceProps {
 export function ClientSongPortalExperience({
   session,
   songs,
+  libraries,
+  librariesError,
   loadingSongs,
   onRefreshSongs,
   selections,
@@ -188,6 +194,21 @@ export function ClientSongPortalExperience({
   }, [selections, songs, selectedSongIds]);
 
   const songById = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs]);
+
+  const activeLibraries = useMemo(() => {
+    if (!libraries) return [];
+    return libraries
+      .filter((l) => !l.isArchived)
+      .map((l) => ({
+        ...l,
+        songCount: songs.filter((s) => s.libraryId === l.id).length,
+      }));
+  }, [libraries, songs]);
+
+  const activeLibraryObj = useMemo(
+    () => activeLibraries.find((l) => l.id === selectedLibraryFilter) || null,
+    [activeLibraries, selectedLibraryFilter],
+  );
 
   const libraryFilteredSongs = useMemo(() => {
     if (selectedLibraryFilter === "all") return songs;
@@ -952,6 +973,91 @@ export function ClientSongPortalExperience({
             </section>
           ) : (
             <>
+              {/* Admin-Created Shared Libraries */}
+              {(libraries !== undefined || librariesError) && (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
+                        Studio Collections
+                      </p>
+                      <h3 className="font-serif text-xl text-[#f7f0ee]">
+                        Music Libraries ({activeLibraries.length})
+                      </h3>
+                    </div>
+                    {selectedLibraryFilter !== "all" && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectLibraryFilter("all")}
+                        className="text-xs text-[#e7a0ad] hover:underline"
+                      >
+                        Show all libraries
+                      </button>
+                    )}
+                  </div>
+
+                  {librariesError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-3 text-xs text-rose-100"
+                    >
+                      {librariesError}
+                    </div>
+                  )}
+
+                  {loadingSongs && activeLibraries.length === 0 ? (
+                    <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-6 text-center text-xs text-[#82767d]">
+                      Loading studio music libraries...
+                    </div>
+                  ) : activeLibraries.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-[#30282e] bg-[#151317] p-6 text-center text-xs text-[#82767d]">
+                      No active music libraries available yet.
+                    </div>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {activeLibraries.map((lib) => {
+                        const isSelectedLib = selectedLibraryFilter === lib.id;
+                        return (
+                          <button
+                            key={lib.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectLibraryFilter(lib.id);
+                              setActiveCategory("all");
+                              setActiveTab("categories");
+                            }}
+                            className={`group rounded-2xl border p-4 text-left transition-all duration-200 hover:-translate-y-0.5 ${
+                              isSelectedLib
+                                ? "border-[#c56c7d]/70 bg-[#762d40]/30 shadow-[0_0_22px_rgba(197,108,125,0.2)]"
+                                : "border-[#30282e] bg-[#151317] hover:border-[#c56c7d]/60 hover:bg-[#1c181e] hover:shadow-[0_0_20px_rgba(197,108,125,0.16)]"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[#762d40]/40 text-[#e7a0ad]">
+                                  <Library className="size-4" />
+                                </span>
+                                <p className="truncate font-serif text-base text-[#f7f0ee]">
+                                  {lib.name}
+                                </p>
+                              </div>
+                              <span className="shrink-0 rounded-full border border-[#30282e] bg-[#100d10] px-2.5 py-0.5 text-[10px] font-medium text-[#d9b98c]">
+                                {lib.songCount} {lib.songCount === 1 ? "song" : "songs"}
+                              </span>
+                            </div>
+                            {lib.description && (
+                              <p className="mt-2 line-clamp-2 text-xs text-[#b8adb2]">
+                                {lib.description}
+                              </p>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
+
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
@@ -1024,41 +1130,67 @@ export function ClientSongPortalExperience({
       {/* 2. SONG CATEGORIES */}
       {activeTab === "categories" && (
         <div className="space-y-4">
-          {session.assignedLibraryIds && session.assignedLibraryIds.length > 1 && (
-            <div className="flex flex-wrap gap-1.5 rounded-xl border border-[#30282e] bg-[#151317] p-2">
-              <button
-                type="button"
-                onClick={() => onSelectLibraryFilter("all")}
-                className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                  selectedLibraryFilter === "all"
-                    ? "bg-[#762d40] text-[#f7f0ee]"
-                    : "text-[#b8adb2] hover:bg-[#1b181d]"
-                }`}
-              >
-                All Libraries ({songs.length})
-              </button>
-              {session.assignedLibraryIds.map((libId, idx) => (
+          {librariesError && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-500/40 bg-rose-950/60 px-4 py-3 text-xs text-rose-100"
+            >
+              {librariesError}
+            </div>
+          )}
+
+          {activeLibraries.length > 0 && (
+            <div className="space-y-2 rounded-2xl border border-[#30282e] bg-[#151317] p-3.5">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#d9b98c]">
+                Admin Music Libraries
+              </p>
+              <div className="flex flex-wrap gap-2">
                 <button
-                  key={libId}
                   type="button"
-                  onClick={() => onSelectLibraryFilter(libId)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                    selectedLibraryFilter === libId
-                      ? "bg-[#762d40] text-[#f7f0ee]"
-                      : "text-[#b8adb2] hover:bg-[#1b181d]"
+                  onClick={() => onSelectLibraryFilter("all")}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-medium transition-all duration-200 ${
+                    selectedLibraryFilter === "all"
+                      ? "border border-[#c56c7d]/50 bg-[#762d40] !text-[#f7f0ee] shadow-[0_0_16px_rgba(197,108,125,0.22)]"
+                      : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:border-[#c56c7d]/50 hover:bg-[#1b181d] hover:text-[#f7f0ee]"
                   }`}
                 >
-                  {session.assignedLibraryNames?.[idx] || `Library ${idx + 1}`}
+                  All Libraries ({songs.length})
                 </button>
-              ))}
+                {activeLibraries.map((lib) => (
+                  <button
+                    key={lib.id}
+                    type="button"
+                    onClick={() => onSelectLibraryFilter(lib.id)}
+                    className={`rounded-xl px-3.5 py-2 text-xs font-medium transition-all duration-200 ${
+                      selectedLibraryFilter === lib.id
+                        ? "border border-[#c56c7d]/50 bg-[#762d40] !text-[#f7f0ee] shadow-[0_0_16px_rgba(197,108,125,0.22)]"
+                        : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:border-[#c56c7d]/50 hover:bg-[#1b181d] hover:text-[#f7f0ee]"
+                    }`}
+                  >
+                    {lib.name} ({lib.songCount})
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
           {renderFilterBar()}
 
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {filteredSongs.map(renderSongCard)}
-          </div>
+          {loadingSongs ? (
+            <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
+              Loading songs...
+            </div>
+          ) : filteredSongs.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
+              {activeLibraryObj
+                ? `No songs found in "${activeLibraryObj.name}" matching your filters.`
+                : "No songs found matching your filters."}
+            </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredSongs.map(renderSongCard)}
+            </div>
+          )}
         </div>
       )}
 

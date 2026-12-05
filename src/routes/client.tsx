@@ -44,6 +44,7 @@ import {
   getSongsByLibrary,
   getSongsByMultipleLibraries,
   getAllSharedSongs,
+  getSharedSongLibraries,
   getSongPlaybackUrl,
   saveClientSelections,
   getClientSelections,
@@ -55,6 +56,7 @@ import {
   WEDDING_EVENT_GROUPS,
   type ClientProfile,
   type SongItem,
+  type SongLibraryRecord,
   type WeddingEventGroup,
   type SelectionPurpose,
   type ClientSongSelectionItem,
@@ -77,6 +79,8 @@ function ClientRouteComponent() {
 
   // Songs & selections state for authenticated clients
   const [songs, setSongs] = useState<SongItem[]>([]);
+  const [libraries, setLibraries] = useState<SongLibraryRecord[]>([]);
+  const [librariesError, setLibrariesError] = useState<string>("");
   const [selectedLibraryFilter, setSelectedLibraryFilter] = useState<string>("all");
   const [loadingSongs, setLoadingSongs] = useState<boolean>(false);
   const [selections, setSelections] = useState<ClientSongSelectionItem[]>([]);
@@ -277,6 +281,9 @@ function ClientRouteComponent() {
     setAuthError("");
     setSuccessNotice("");
     setSongs([]);
+    setLibraries([]);
+    setLibrariesError("");
+    setSelectedLibraryFilter("all");
     setSelections([]);
   };
 
@@ -315,12 +322,22 @@ function ClientRouteComponent() {
 
   const loadClientPortalData = useCallback(async (clientId: string) => {
     setLoadingSongs(true);
+    setLibrariesError("");
     try {
-      const [loadedSongs, savedSelections, customSongs] = await Promise.all([
+      const [libsResult, loadedSongs, savedSelections, customSongs] = await Promise.all([
+        getSharedSongLibraries(),
         getAllSharedSongs(),
         getClientSelections(clientId),
         getClientCustomSongRequests(clientId),
       ]);
+      setLibraries(libsResult.libraries);
+      if (libsResult.error) {
+        setLibrariesError(libsResult.error);
+      }
+      setSelectedLibraryFilter((prev) => {
+        if (prev === "all") return "all";
+        return libsResult.libraries.some((l) => l.id === prev) ? prev : "all";
+      });
       setSongs(loadedSongs);
       setSelections(
         savedSelections.map((s) => ({
@@ -766,6 +783,8 @@ function ClientRouteComponent() {
           <ClientSongPortalExperience
             session={session}
             songs={songs}
+            libraries={libraries}
+            librariesError={librariesError}
             loadingSongs={loadingSongs}
             onRefreshSongs={() => {
               if (session?.id) {

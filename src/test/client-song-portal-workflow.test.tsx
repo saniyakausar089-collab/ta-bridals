@@ -14,12 +14,15 @@ vi.mock("@/config/songLibraryConfig", () => ({
 
 import {
   addSongToLibrary,
+  archiveSongLibrary,
   clientLogin,
   clientSignOut,
   clientSignUp,
   createSongLibrary,
+  getAllSharedSongs,
   getClientCompleteSelections,
   getClientSelections,
+  getSharedSongLibraries,
   saveClientSelections,
 } from "@/lib/songLibraryService";
 import { fetchTeamClientSongSelections } from "@/lib/teamSongLibrary";
@@ -266,5 +269,104 @@ describe("TA Bridals - Complete Client Song Selection Portal Workflow", () => {
     });
     expect(screen.getAllByText("Afreen Afreen")).toHaveLength(1);
     expect(screen.getByText("Cinematic Videos (1)")).toBeInTheDocument();
+  });
+
+  it("4. Syncs multiple active Admin libraries as categories, hides archived libraries, and isolates songs per library", async () => {
+    const lib1 = await createSongLibrary("01 Manja Ceremony", "Yellow ceremony tracks");
+    const lib2 = await createSongLibrary("02 Nikah Classics", "Soulful nikah tracks");
+    const lib3 = await createSongLibrary("03 Archived Collection", "Hidden");
+    expect(lib1.success && lib2.success && lib3.success).toBe(true);
+
+    await archiveSongLibrary(lib3.library!.id, true);
+
+    await addSongToLibrary({
+      libraryId: lib1.library!.id,
+      title: "Manja Dhol",
+      artist: "Studio Artist 1",
+      eventGroup: "Haldi",
+    });
+    await addSongToLibrary({
+      libraryId: lib2.library!.id,
+      title: "Nikah Qawwali",
+      artist: "Studio Artist 2",
+      eventGroup: "Nikah",
+    });
+
+    const sharedLibs = await getSharedSongLibraries();
+    const sharedSongs = await getAllSharedSongs();
+    expect(sharedLibs.libraries.some((l) => l.name === "01 Manja Ceremony")).toBe(true);
+    expect(sharedLibs.libraries.some((l) => l.name === "02 Nikah Classics")).toBe(true);
+    expect(sharedLibs.libraries.some((l) => l.name === "03 Archived Collection")).toBe(false);
+
+    let selectedLib = "all";
+    const client: ClientProfile = {
+      id: "client-libs-1",
+      fullName: "Zara",
+      email: "zara@example.com",
+      approvalStatus: "approved",
+      assignedLibraryId: null,
+      createdAt: "2026-12-05T00:00:00Z",
+    };
+
+    const { rerender } = render(
+      <ClientSongPortalExperience
+        session={client}
+        songs={sharedSongs}
+        libraries={sharedLibs.libraries}
+        loadingSongs={false}
+        selectedSongIds={new Set()}
+        onToggleSongSelect={() => {}}
+        selectedLibraryFilter={selectedLib}
+        onSelectLibraryFilter={(id) => {
+          selectedLib = id;
+        }}
+        playingSongId={null}
+        onTogglePlay={() => {}}
+        activeYouTubeVideoId={null}
+        onOpenYouTube={() => {}}
+        customSongRequests={[]}
+        onAddCustomSong={async () => ({ success: true })}
+        clientSelectionNotes=""
+        onChangeNotes={() => {}}
+        onSaveAllSelections={async () => {}}
+        savingSelections={false}
+        selectionNotice=""
+      />,
+    );
+
+    expect(screen.getByText("01 Manja Ceremony")).toBeInTheDocument();
+    expect(screen.getByText("02 Nikah Classics")).toBeInTheDocument();
+    expect(screen.queryByText("03 Archived Collection")).not.toBeInTheDocument();
+
+    // Click "01 Manja Ceremony" category card -> switches to categories & filters to lib1 only
+    fireEvent.click(screen.getByText("01 Manja Ceremony"));
+    rerender(
+      <ClientSongPortalExperience
+        session={client}
+        songs={sharedSongs}
+        libraries={sharedLibs.libraries}
+        loadingSongs={false}
+        selectedSongIds={new Set()}
+        onToggleSongSelect={() => {}}
+        selectedLibraryFilter={selectedLib}
+        onSelectLibraryFilter={(id) => {
+          selectedLib = id;
+        }}
+        playingSongId={null}
+        onTogglePlay={() => {}}
+        activeYouTubeVideoId={null}
+        onOpenYouTube={() => {}}
+        customSongRequests={[]}
+        onAddCustomSong={async () => ({ success: true })}
+        clientSelectionNotes=""
+        onChangeNotes={() => {}}
+        onSaveAllSelections={async () => {}}
+        savingSelections={false}
+        selectionNotice=""
+      />,
+    );
+
+    expect(screen.getByText("Manja Dhol")).toBeInTheDocument();
+    expect(screen.queryByText("Nikah Qawwali")).not.toBeInTheDocument();
   });
 });

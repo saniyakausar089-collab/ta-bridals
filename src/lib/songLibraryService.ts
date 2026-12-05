@@ -3173,6 +3173,61 @@ export function extractYouTubeVideoId(input: string): string | null {
  * SHARED LIBRARY: Fetch all active songs across non-archived libraries for approved clients.
  * Does not require individual library assignment by Admin.
  */
+/**
+ * SHARED LIBRARIES: Fetch all active (non-archived) Admin-created libraries
+ * from public.song_libraries for the Client Portal.
+ * Never returns dummy/mock libraries in live mode.
+ */
+export async function getSharedSongLibraries(): Promise<{
+  libraries: SongLibraryRecord[];
+  error?: string;
+}> {
+  if (songLibraryConfig.isMockMode) {
+    const libs = getStoredLibraries().filter((l) => !l.isArchived);
+    const songs = getStoredSongs().filter((s) => s.isActive !== false);
+    return {
+      libraries: libs.map((lib) => ({
+        ...lib,
+        songCount: songs.filter((s) => s.libraryId === lib.id).length,
+      })),
+    };
+  }
+
+  try {
+    const { data, error } = await (supabase as any)
+      .from("song_libraries")
+      .select("id, name, description, is_archived, created_at")
+      .eq("is_archived", false)
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      return {
+        libraries: [],
+        error: error.message || "Unable to load music libraries.",
+      };
+    }
+
+    const activeLibs = (data || []).filter((l: any) => !l.is_archived);
+    return {
+      libraries: activeLibs.map((lib: any) => ({
+        id: lib.id,
+        name: lib.name,
+        description: lib.description || "",
+        isArchived: Boolean(lib.is_archived),
+        songCount: 0,
+        clientCount: 0,
+        createdAt: lib.created_at,
+        updatedAt: lib.created_at,
+      })),
+    };
+  } catch (err) {
+    return {
+      libraries: [],
+      error: err instanceof Error ? err.message : "Failed to load music libraries.",
+    };
+  }
+}
+
 export async function getAllSharedSongs(): Promise<SongItem[]> {
   if (songLibraryConfig.isMockMode) {
     const libs = await getSongLibraries(false);
