@@ -5,12 +5,14 @@ import {
   fetchTeamClientSongSelections,
   type TeamClientSongSelectionItem,
 } from "@/lib/teamSongLibrary";
+import { SELECTION_PURPOSES } from "@/types/songLibrary";
 
 export function TeamSongLibraryView() {
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<TeamClientSongSelectionItem[]>([]);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [purposeFilter, setPurposeFilter] = useState<string>("all");
 
   useEffect(() => {
     let active = true;
@@ -31,8 +33,9 @@ export function TeamSongLibraryView() {
   const groupedByClient = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = items.filter((item) => {
+      if (purposeFilter !== "all" && item.purpose !== purposeFilter) return false;
       if (!q) return true;
-      return `${item.clientName} ${item.partnerName || ""} ${item.eventGroup} ${item.songTitle} ${item.artistName || ""}`
+      return `${item.clientName} ${item.partnerName || ""} ${item.eventGroup} ${item.purpose} ${item.songTitle} ${item.artistName || ""}`
         .toLowerCase()
         .includes(q);
     });
@@ -66,7 +69,7 @@ export function TeamSongLibraryView() {
     }
 
     return Array.from(map.values());
-  }, [items, query]);
+  }, [items, query, purposeFilter]);
 
   if (loading) {
     return (
@@ -86,14 +89,29 @@ export function TeamSongLibraryView() {
           <Music2 className="size-4 text-[#e7a0ad]" />
           <span>Client-Selected Wedding Songs (Read-Only)</span>
         </div>
-        <div className="relative w-full sm:w-72">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#82767d]" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search client, event, or song..."
-            className="border-[#30282e] bg-[#0b0a0c] pl-9 text-xs text-[#f7f0ee]"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by purpose"
+            value={purposeFilter}
+            onChange={(e) => setPurposeFilter(e.target.value)}
+            className="h-9 rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#d9b98c]"
+          >
+            <option value="all">All Purposes</option>
+            {SELECTION_PURPOSES.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+          <div className="relative w-full sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#82767d]" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search client, event, or song..."
+              className="border-[#30282e] bg-[#0b0a0c] pl-9 text-xs text-[#f7f0ee]"
+            />
+          </div>
         </div>
       </div>
 
@@ -142,7 +160,12 @@ export function TeamSongLibraryView() {
                           className="flex items-start justify-between gap-3 rounded-xl border border-[#30282e] bg-[#100d10] p-3 text-xs"
                         >
                           <div className="min-w-0">
-                            <p className="truncate font-medium text-[#f7f0ee]">{song.songTitle}</p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="truncate font-medium text-[#f7f0ee]">{song.songTitle}</p>
+                              <span className="rounded-full border border-[#c56c7d]/40 bg-[#762d40]/30 px-2 py-0.5 text-[10px] text-[#e7a0ad]">
+                                {song.purpose}
+                              </span>
+                            </div>
                             {song.artistName && (
                               <p className="mt-0.5 truncate text-[#b8adb2]">{song.artistName}</p>
                             )}

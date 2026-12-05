@@ -54,9 +54,10 @@ import {
 import {
   WEDDING_EVENT_GROUPS,
   type ClientProfile,
-  type ClientApprovalStatus,
   type SongItem,
   type WeddingEventGroup,
+  type SelectionPurpose,
+  type ClientSongSelectionItem,
   type ClientCustomSongRequest,
 } from "@/types/songLibrary";
 
@@ -72,14 +73,17 @@ function ClientRouteComponent() {
   const [authError, setAuthError] = useState<string>("");
   const [successNotice, setSuccessNotice] = useState<string>("");
 
-  // Songs & selections state for approved clients
+  // Songs & selections state for authenticated clients
   const [songs, setSongs] = useState<SongItem[]>([]);
   const [selectedLibraryFilter, setSelectedLibraryFilter] = useState<string>("all");
   const [loadingSongs, setLoadingSongs] = useState<boolean>(false);
-  const [selectedSongIds, setSelectedSongIds] = useState<Set<string>>(new Set());
+  const [selections, setSelections] = useState<ClientSongSelectionItem[]>([]);
   const [savingSelections, setSavingSelections] = useState<boolean>(false);
   const [selectionNotice, setSelectionNotice] = useState<string>("");
   const [playingSongId, setPlayingSongId] = useState<string | null>(null);
+  const [isAudioPlaying, setIsAudioPlaying] = useState<boolean>(false);
+  const [audioCurrentTime, setAudioCurrentTime] = useState<number>(0);
+  const [audioDuration, setAudioDuration] = useState<number>(0);
   const [audioElement, setAudioElement] = useState<HTMLAudioElement | null>(null);
 
   // Custom client song requests & notes
@@ -197,7 +201,7 @@ function ClientRouteComponent() {
         setAuthError(res.error || "Signup failed.");
       } else {
         setSession(res.client);
-        setSuccessNotice("Registration received! Your account is awaiting studio approval.");
+        setSuccessNotice("Welcome to TA Bridals! Your wedding song portal is ready.");
       }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Failed to create account.");
@@ -214,7 +218,7 @@ function ClientRouteComponent() {
     setAuthError("");
     setSuccessNotice("");
     setSongs([]);
-    setSelectedSongIds(new Set());
+    setSelections([]);
   };
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -250,9 +254,9 @@ function ClientRouteComponent() {
     };
   }, [audioElement]);
 
-  // Load shared song library, custom song requests & existing selections when client is approved
+  // Load shared song library, custom song requests & existing selections when client is signed in
   useEffect(() => {
-    if (session?.approvalStatus === "approved") {
+    if (session && session.approvalStatus !== "rejected") {
       void (async () => {
         setLoadingSongs(true);
         try {
@@ -262,8 +266,21 @@ function ClientRouteComponent() {
             getClientCustomSongRequests(session.id),
           ]);
           setSongs(loadedSongs);
-          setSelectedSongIds(new Set(savedSelections.map((s) => s.songId)));
+          setSelections(
+            savedSelections.map((s) => ({
+              id: s.id,
+              clientId: s.clientId,
+              songId: s.songId,
+              eventGroup: s.eventGroup,
+              purpose: s.purpose || "Wedding Event",
+              notes: s.notes,
+            })),
+          );
           setCustomSongRequests(customSongs);
+          const dbNotes = savedSelections.find((s) => s.notes)?.notes;
+          if (dbNotes) {
+            setClientSelectionNotes(dbNotes);
+          }
 
           if (typeof window !== "undefined") {
             try {
@@ -290,14 +307,88 @@ function ClientRouteComponent() {
   // YouTube preview player state
   const [activeYouTubeVideoId, setActiveYouTubeVideoId] = useState<string | null>(null);
 
-  const handleToggleSongSelect = (songId: string) => {
-    const next = new Set(selectedSongIds);
-    if (next.has(songId)) {
-      next.delete(songId);
-    } else {
-      next.add(songId);
+  const handleAddSelection = (
+    songId: string,
+    eventGroup: WeddingEventGroup,
+    purpose: SelectionPurpose = "Wedding Event",
+  ): { added: boolean; duplicate?: boolean } => {
+    const exists = selections.some(
+      (s) => s.songId === songId && s.eventGroup === eventGroup && s.purpose === purpose,
+    );
+    if (exists) {
+      setSelectionNotice(
+        `This song is already selected for ${eventGroup} (${purpose}). Choose a different event or purpose.`,
+      );
+      return { added: false, duplicate: true };
     }
-    setSelectedSongIds(next);
+    setSelectionNotice("");
+    setSelections((prev) => [
+      ...prev,
+      {
+        id: `sel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        clientId: session?.id,
+        songId,
+        eventGroup,
+        purpose,
+      },
+    ]);
+    return { added: true };
+  };
+
+  const handleRemoveSelection = (
+    songId: string,
+    eventGroup: WeddingEventGroup,
+    purpose: SelectionPurpose,
+  ) => {
+    setSelectionNotice("");
+    setSelections((prev) =>
+      prev.filter(
+        (s) => !(s.songId === songId && s.eventGroup === eventGroup && s.purpose === purpose),
+      ),
+    );
+  };
+
+  const handleUpdateSelection = (
+    oldItem: { songId: string; eventGroup: WeddingEventGroup; purpose: SelectionPurpose },
+    nextEventGroup: WeddingEventGroup,
+    nextPurpose: SelectionPurpose,
+  ): { updated: boolean; duplicate?: boolean } => {
+    if (oldItem.eventGroup === nextEventGroup && oldItem.purpose === nextPurpose) {
+      return { updated: true };
+    }
+    const dup = selections.some(
+      (s) =>
+        s.songId === oldItem.songId &&
+        s.eventGroup === nextEventGroup &&
+        s.purpose === nextPurpose,
+    );
+    if (dup) {
+      setSelectionNotice(
+        `This song is already assigned to ${nextEventGroup} (${nextPurpose}).`,
+      );
+      return { updated: false, duplicate: true };
+    }
+    setSelectionNotice("");
+    setSelections((prev) =>
+      prev.map((s) =>
+        s.songId === oldItem.songId &&
+        s.eventGroup === oldItem.eventGroup &&
+        s.purpose === oldItem.purpose
+          ? { ...s, eventGroup: nextEventGroup, purpose: nextPurpose }
+          : s,
+      ),
+    );
+    return { updated: true };
+  };
+
+  const handleToggleSongSelect = (songId: string) => {
+    const existing = selections.find((s) => s.songId === songId);
+    if (existing) {
+      setSelections((prev) => prev.filter((s) => s.songId !== songId));
+      return;
+    }
+    const song = songs.find((s) => s.id === songId);
+    handleAddSelection(songId, song?.eventGroup || "Haldi", "Wedding Event");
   };
 
   const handleAddCustomSongRequest = async () => {
@@ -339,7 +430,7 @@ function ClientRouteComponent() {
 
   const handleSaveAllSelections = async () => {
     if (
-      selectedSongIds.size === 0 &&
+      selections.length === 0 &&
       customSongRequests.length === 0 &&
       !clientSelectionNotes.trim()
     ) {
@@ -352,9 +443,11 @@ function ClientRouteComponent() {
     setSavingSelections(true);
     setSelectionNotice("");
     try {
-      const selectionsPayload = songs
-        .filter((s) => selectedSongIds.has(s.id))
-        .map((s) => ({ songId: s.id, eventGroup: s.eventGroup }));
+      const selectionsPayload = selections.map((s) => ({
+        songId: s.songId,
+        eventGroup: s.eventGroup,
+        purpose: s.purpose,
+      }));
 
       const res = await saveClientSelections(
         selectionsPayload,
@@ -364,9 +457,9 @@ function ClientRouteComponent() {
       if (!res.success) {
         setSelectionNotice(res.error || "Failed to save selections.");
       } else {
-        const total = selectedSongIds.size + customSongRequests.length;
+        const total = selections.length + customSongRequests.length;
         setSelectionNotice(
-          `Successfully saved your wedding music choices (${total} total song${total === 1 ? "" : "s"} selected & requested)!`,
+          `Successfully saved your wedding music choices (${total} total selection${total === 1 ? "" : "s"} synced to your project)!`,
         );
       }
     } catch (err) {
@@ -377,26 +470,66 @@ function ClientRouteComponent() {
   };
 
   const handleTogglePlay = async (song: SongItem) => {
-    if (playingSongId === song.id) {
-      if (audioElement) audioElement.pause();
-      setPlayingSongId(null);
-    } else {
-      if (audioElement) audioElement.pause();
-      try {
-        const url = await getSongPlaybackUrl(song.audioFileName || song.id);
-        if (!url) {
-          alert("Audio preview is not available for this song.");
+    if (playingSongId === song.id && audioElement) {
+      if (isAudioPlaying) {
+        audioElement.pause();
+        setIsAudioPlaying(false);
+      } else {
+        audioElement.play().catch(() => setIsAudioPlaying(false));
+        setIsAudioPlaying(true);
+      }
+      return;
+    }
+
+    if (audioElement) {
+      audioElement.pause();
+    }
+
+    try {
+      const url = await getSongPlaybackUrl(song.audioFileName || song.id);
+      if (!url) {
+        if (song.youtubeVideoId) {
+          setPlayingSongId(null);
+          setIsAudioPlaying(false);
+          setActiveYouTubeVideoId(song.youtubeVideoId);
           return;
         }
-        const audio = new Audio(url);
-        audio.onended = () => setPlayingSongId(null);
-        audio.play().catch(() => setPlayingSongId(null));
-        setAudioElement(audio);
-        setPlayingSongId(song.id);
-      } catch {
-        alert("Could not load audio preview.");
+        setSelectionNotice("Audio preview is not available for this track.");
+        return;
       }
+      const audio = new Audio(url);
+      audio.ontimeupdate = () => setAudioCurrentTime(audio.currentTime || 0);
+      audio.onloadedmetadata = () => setAudioDuration(audio.duration || song.durationSeconds || 0);
+      audio.onended = () => {
+        setIsAudioPlaying(false);
+        setAudioCurrentTime(0);
+      };
+      audio.play().catch(() => setIsAudioPlaying(false));
+      setAudioElement(audio);
+      setPlayingSongId(song.id);
+      setIsAudioPlaying(true);
+      setAudioCurrentTime(0);
+      setAudioDuration(song.durationSeconds || 0);
+      setActiveYouTubeVideoId(null);
+    } catch {
+      setSelectionNotice("Could not load audio preview.");
     }
+  };
+
+  const handleSeekAudio = (seconds: number) => {
+    if (audioElement) {
+      audioElement.currentTime = seconds;
+      setAudioCurrentTime(seconds);
+    }
+  };
+
+  const handleCloseAudioPlayer = () => {
+    if (audioElement) {
+      audioElement.pause();
+    }
+    setPlayingSongId(null);
+    setIsAudioPlaying(false);
+    setAudioCurrentTime(0);
   };
 
   // Demo Banner component shown on all client screens
@@ -441,93 +574,6 @@ function ClientRouteComponent() {
           <RefreshCw className="size-4 animate-spin text-stone-400" />
           <span>Verifying client access...</span>
         </div>
-      </div>
-    );
-  }
-
-  // SCREEN 1: Client is logged in and status is PENDING
-  if (session && session.approvalStatus === "pending") {
-    return (
-      <div className="studio-app min-h-screen bg-[#0b0a0c] text-[#f7f0ee] flex flex-col">
-        <DemoDataBanner />
-        <main className="flex-1 flex items-center justify-center px-4 py-12">
-          <div className="w-full max-w-lg rounded-2xl border border-[#30282e] bg-[#151317] p-8 shadow-xl">
-            <div className="flex items-center justify-between border-b border-[#30282e] pb-5">
-              <div className="flex items-center gap-2">
-                <div className="flex size-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
-                  <Music2 className="size-5" />
-                </div>
-                <div>
-                  <h2 className="text-sm font-semibold tracking-wide text-[#f7f0ee] uppercase">
-                    TA Bridals
-                  </h2>
-                  <p className="text-[11px] text-[#82767d]">Client Song Library</p>
-                </div>
-              </div>
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-                <Clock3 className="size-3" />
-                Pending Approval
-              </span>
-            </div>
-
-            <div className="mt-6 text-center sm:text-left">
-              <h1 className="font-serif text-2xl font-normal text-[#f7f0ee]">
-                Welcome, {session.fullName}
-              </h1>
-              <p className="mt-2 text-sm text-[#b8adb2] leading-relaxed">
-                Your wedding music registration has been submitted. The studio owner reviews all
-                client accounts before granting access to your assigned wedding song library.
-              </p>
-            </div>
-
-            <div className="mt-6 rounded-xl border border-[#30282e] bg-[#1b181d] p-4 space-y-2 text-xs text-[#b8adb2]">
-              <div className="flex justify-between py-1 border-b border-[#30282e]">
-                <span className="text-[#82767d]">Client Account:</span>
-                <span className="font-medium text-[#f7f0ee]">{session.fullName}</span>
-              </div>
-              {session.partnerName && (
-                <div className="flex justify-between py-1 border-b border-[#30282e]">
-                  <span className="text-[#82767d]">Partner:</span>
-                  <span className="font-medium text-[#f7f0ee]">{session.partnerName}</span>
-                </div>
-              )}
-              <div className="flex justify-between py-1 border-b border-[#30282e]">
-                <span className="text-[#82767d]">Email:</span>
-                <span className="font-medium text-[#f7f0ee]">{session.email}</span>
-              </div>
-              {session.weddingDate && (
-                <div className="flex justify-between py-1 border-b border-[#30282e]">
-                  <span className="text-[#82767d]">Wedding Date:</span>
-                  <span className="font-medium text-[#f7f0ee]">{session.weddingDate}</span>
-                </div>
-              )}
-              <div className="flex justify-between py-1">
-                <span className="text-[#82767d]">Status:</span>
-                <span className="font-semibold text-amber-700">Awaiting Admin Review</span>
-              </div>
-            </div>
-
-            <div className="mt-6 flex flex-col sm:flex-row gap-2.5">
-              <Button
-                variant="outline"
-                onClick={handleRefreshStatus}
-                disabled={checkingStatus}
-                className="flex-1 border-[#30282e] hover:bg-[#1b181d] text-[#b8adb2]"
-              >
-                <RefreshCw className={`size-3.5 mr-1.5 ${checkingStatus ? "animate-spin" : ""}`} />
-                Check Status
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={handleSignOut}
-                className="text-[#b8adb2] hover:text-[#f7f0ee]"
-              >
-                <LogOut className="size-3.5 mr-1.5" />
-                Sign Out
-              </Button>
-            </div>
-          </div>
-        </main>
       </div>
     );
   }
@@ -596,8 +642,8 @@ function ClientRouteComponent() {
     );
   }
 
-  // SCREEN 3: Client is APPROVED (Ready for Step 5 Full Library)
-  if (session && session.approvalStatus === "approved") {
+  // SCREEN 3: Authenticated Client Portal (Direct Access, No Admin Approval Gate)
+  if (session && session.approvalStatus !== "rejected") {
     return (
       <div className="studio-app min-h-screen bg-[#0b0a0c] text-[#f7f0ee] flex flex-col">
         <DemoDataBanner />
@@ -619,9 +665,9 @@ function ClientRouteComponent() {
             </div>
 
             <div className="flex items-center gap-3">
-              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
                 <ShieldCheck className="size-3.5" />
-                Approved Client
+                Client Portal
               </span>
               <Button
                 variant="outline"
@@ -657,86 +703,50 @@ function ClientRouteComponent() {
           }}
         />
 
-        <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-8">
-          <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-8 text-center shadow-xl">
-            <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-emerald-100 text-emerald-800">
-              <CheckCircle2 className="size-6" />
-            </div>
-            <h2 className="mt-4 font-serif text-2xl font-normal text-[#f7f0ee]">
-              Account Approved & Verified
-            </h2>
-            <p className="mt-2 text-sm text-[#b8adb2] max-w-lg mx-auto">
-              Your client profile is active!
-              {session.assignedLibraryNames && session.assignedLibraryNames.length > 0 ? (
-                <span>
-                  {" "}
-                  You have access to <strong>{session.assignedLibraryNames.join(", ")}</strong>.
-                </span>
-              ) : session.assignedLibraryName ? (
-                <span>
-                  {" "}
-                  You have been assigned to the <strong>{session.assignedLibraryName}</strong>.
-                </span>
-              ) : (
-                <span> Your library assignment will appear shortly once selected by admin.</span>
-              )}
-            </p>
-
-            <div className="mt-6 rounded-xl border border-[#30282e] bg-[#1b181d] p-4 max-w-md mx-auto text-left text-xs space-y-1.5">
-              <div className="flex justify-between">
-                <span className="text-[#82767d]">Client ID:</span>
-                <span className="font-mono text-[#b8adb2]">{session.id}</span>
-              </div>
-              <div className="flex justify-between items-start gap-3">
-                <span className="text-[#82767d] whitespace-nowrap">Assigned Libraries:</span>
-                <span className="font-semibold text-[#f7f0ee] text-right">
-                  {session.assignedLibraryNames && session.assignedLibraryNames.length > 0
-                    ? session.assignedLibraryNames.join(", ")
-                    : session.assignedLibraryName || "Shared Studio Song Library"}
-                </span>
-              </div>
-              {session.weddingDate && (
-                <div className="flex justify-between">
-                  <span className="text-[#82767d]">Wedding Date:</span>
-                  <span className="font-semibold text-[#f7f0ee]">{session.weddingDate}</span>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-8 border-t border-[#30282e] pt-6 text-left">
-              <ClientSongPortalExperience
-                session={session}
-                songs={songs}
-                loadingSongs={loadingSongs}
-                selectedSongIds={selectedSongIds}
-                onToggleSongSelect={handleToggleSongSelect}
-                selectedLibraryFilter={selectedLibraryFilter}
-                onSelectLibraryFilter={setSelectedLibraryFilter}
-                playingSongId={playingSongId}
-                onTogglePlay={(song) => void handleTogglePlay(song)}
-                activeYouTubeVideoId={activeYouTubeVideoId}
-                onOpenYouTube={(videoId) => {
-                  if (videoId && audioElement) audioElement.pause();
-                  if (videoId) setPlayingSongId(null);
-                  setActiveYouTubeVideoId(videoId);
-                }}
-                customSongRequests={customSongRequests}
-                onAddCustomSong={async (params) => {
-                  if (!session?.id) return { success: false, error: "Not signed in." };
-                  const res = await addClientCustomSongRequest(session.id, params);
-                  if (res.success && res.customRequest) {
-                    setCustomSongRequests((prev) => [res.customRequest!, ...prev]);
-                  }
-                  return { success: res.success, error: res.error };
-                }}
-                clientSelectionNotes={clientSelectionNotes}
-                onChangeNotes={setClientSelectionNotes}
-                onSaveAllSelections={handleSaveAllSelections}
-                savingSelections={savingSelections}
-                selectionNotice={selectionNotice}
-              />
-            </div>
-          </div>
+        <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-6 pb-28">
+          <ClientSongPortalExperience
+            session={session}
+            songs={songs}
+            loadingSongs={loadingSongs}
+            selections={selections}
+            onAddSelection={handleAddSelection}
+            onUpdateSelection={handleUpdateSelection}
+            onRemoveSelection={handleRemoveSelection}
+            selectedSongIds={new Set(selections.map((s) => s.songId))}
+            onToggleSongSelect={handleToggleSongSelect}
+            selectedLibraryFilter={selectedLibraryFilter}
+            onSelectLibraryFilter={setSelectedLibraryFilter}
+            playingSongId={playingSongId}
+            isAudioPlaying={isAudioPlaying}
+            audioCurrentTime={audioCurrentTime}
+            audioDuration={audioDuration}
+            onSeekAudio={handleSeekAudio}
+            onCloseAudioPlayer={handleCloseAudioPlayer}
+            onTogglePlay={(song) => void handleTogglePlay(song)}
+            activeYouTubeVideoId={activeYouTubeVideoId}
+            onOpenYouTube={(videoId) => {
+              if (videoId && audioElement) audioElement.pause();
+              if (videoId) {
+                setPlayingSongId(null);
+                setIsAudioPlaying(false);
+              }
+              setActiveYouTubeVideoId(videoId);
+            }}
+            customSongRequests={customSongRequests}
+            onAddCustomSong={async (params) => {
+              if (!session?.id) return { success: false, error: "Not signed in." };
+              const res = await addClientCustomSongRequest(session.id, params);
+              if (res.success && res.customRequest) {
+                setCustomSongRequests((prev) => [res.customRequest!, ...prev]);
+              }
+              return { success: res.success, error: res.error };
+            }}
+            clientSelectionNotes={clientSelectionNotes}
+            onChangeNotes={setClientSelectionNotes}
+            onSaveAllSelections={handleSaveAllSelections}
+            savingSelections={savingSelections}
+            selectionNotice={selectionNotice}
+          />
         </main>
       </div>
     );

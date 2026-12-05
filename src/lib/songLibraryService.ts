@@ -32,6 +32,8 @@ import type {
   WeddingEventGroup,
   ClientCustomSongRequest,
   ClientSongSelection,
+  ClientSongSelectionItem,
+  SelectionPurpose,
 } from "@/types/songLibrary";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -806,7 +808,7 @@ export async function clientSignUp({
       email: trimmedEmail,
       phone: normalizedPhone || undefined,
       weddingDate: weddingDate || undefined,
-      approvalStatus: "pending",
+      approvalStatus: "approved",
       assignedLibraryId: null,
       assignedLibraryIds: [],
       assignedLibraryNames: [],
@@ -856,7 +858,7 @@ export async function clientSignUp({
           full_name: trimmedName,
           partner_name: partnerName?.trim() || null,
           wedding_date: weddingDate || null,
-          approval_status: "pending",
+          approval_status: "approved",
         },
         { onConflict: "id", ignoreDuplicates: true },
       );
@@ -871,7 +873,7 @@ export async function clientSignUp({
       email: trimmedEmail,
       phone: normalizedPhone || undefined,
       weddingDate: weddingDate || undefined,
-      approvalStatus: "pending",
+      approvalStatus: "approved",
       assignedLibraryId: null,
       createdAt: new Date().toISOString(),
     };
@@ -1991,6 +1993,28 @@ export async function deleteSongLibrary(
  * SONGS: Get songs for a library.
  * // TODO: Enforce server-side (RLS) security check - Admin or assigned client
  */
+function mapDbSongRow(s: any): SongItem {
+  return {
+    id: s.id,
+    title: s.title,
+    artist: s.artist || "Unknown Artist",
+    eventGroup: s.event_group as WeddingEventGroup,
+    language: s.language || undefined,
+    mood: s.mood || undefined,
+    durationSeconds: 210,
+    durationFormatted: "3:30",
+    libraryId: s.library_id,
+    audioFileName: s.audio_path || undefined,
+    youtubeVideoId: s.youtube_video_id || undefined,
+    channelName: s.channel_name || undefined,
+    thumbnailUrl: s.thumbnail_url || undefined,
+    youtubeUrl: s.youtube_url || undefined,
+    isActive: s.is_active ?? true,
+    tags: Array.isArray(s.tags) ? s.tags : undefined,
+    createdAt: s.created_at,
+  };
+}
+
 export async function getSongsByLibrary(libraryId: string): Promise<SongItem[]> {
   if (songLibraryConfig.isMockMode || !isUUID(libraryId)) {
     const songs = getStoredSongs();
@@ -2022,22 +2046,7 @@ export async function getSongsByLibrary(libraryId: string): Promise<SongItem[]> 
       return songs.filter((s) => s.libraryId === libraryId && s.isActive !== false);
     }
 
-    return (data || []).map((s: any) => ({
-      id: s.id,
-      title: s.title,
-      artist: s.artist || "Unknown Artist",
-      eventGroup: s.event_group as WeddingEventGroup,
-      durationSeconds: 210,
-      durationFormatted: "3:30",
-      libraryId: s.library_id,
-      audioFileName: s.audio_path || undefined,
-      youtubeVideoId: s.youtube_video_id || undefined,
-      channelName: s.channel_name || undefined,
-      thumbnailUrl: s.thumbnail_url || undefined,
-      youtubeUrl: s.youtube_url || undefined,
-      isActive: s.is_active ?? true,
-      createdAt: s.created_at,
-    }));
+    return (data || []).map(mapDbSongRow);
   } catch (err) {
     console.error("Failed to load songs from Supabase, falling back to local songs:", err);
     const songs = getStoredSongs();
@@ -2050,6 +2059,8 @@ export interface AddSongParams {
   title: string;
   artist: string;
   eventGroup: WeddingEventGroup;
+  language?: string;
+  mood?: string;
   audioFileName?: string;
   youtubeVideoId?: string;
   channelName?: string;
@@ -2106,6 +2117,8 @@ export async function addSongToLibrary(
       title,
       artist,
       eventGroup: params.eventGroup,
+      language: params.language?.trim() || undefined,
+      mood: params.mood?.trim() || undefined,
       durationSeconds: params.durationSeconds || 210,
       durationFormatted: "3:30",
       libraryId: params.libraryId,
@@ -2150,6 +2163,8 @@ export async function addSongToLibrary(
       title,
       artist,
       eventGroup: params.eventGroup,
+      language: params.language?.trim() || undefined,
+      mood: params.mood?.trim() || undefined,
       durationSeconds: params.durationSeconds || 210,
       durationFormatted: "3:30",
       libraryId: params.libraryId,
@@ -2190,26 +2205,43 @@ export async function addSongToLibrary(
       }
     }
 
-    const { data, error } = await (supabase as any)
+    const baseInsert = {
+      library_id: params.libraryId,
+      title,
+      artist,
+      event_group: params.eventGroup,
+      audio_path: params.audioFileName || null,
+      youtube_video_id: params.youtubeVideoId || null,
+      channel_name: params.channelName || null,
+      thumbnail_url: params.thumbnailUrl || null,
+      youtube_url:
+        params.youtubeUrl ||
+        (params.youtubeVideoId
+          ? `https://www.youtube.com/watch?v=${params.youtubeVideoId}`
+          : null),
+      is_active: true,
+    };
+
+    let { data, error } = await (supabase as any)
       .from("songs")
       .insert({
-        library_id: params.libraryId,
-        title,
-        artist,
-        event_group: params.eventGroup,
-        audio_path: params.audioFileName || null,
-        youtube_video_id: params.youtubeVideoId || null,
-        channel_name: params.channelName || null,
-        thumbnail_url: params.thumbnailUrl || null,
-        youtube_url:
-          params.youtubeUrl ||
-          (params.youtubeVideoId
-            ? `https://www.youtube.com/watch?v=${params.youtubeVideoId}`
-            : null),
-        is_active: true,
+        ...baseInsert,
+        language: params.language?.trim() || null,
+        mood: params.mood?.trim() || null,
+        tags: params.tags || null,
       })
       .select()
       .single();
+
+    if (error && (error.code === "42703" || error.message?.includes("language") || error.message?.includes("mood") || error.message?.includes("tags"))) {
+      const retryRes = await (supabase as any)
+        .from("songs")
+        .insert(baseInsert)
+        .select()
+        .single();
+      data = retryRes.data;
+      error = retryRes.error;
+    }
 
     if (error) {
       if (error.code === "23505") {
@@ -2242,6 +2274,8 @@ export async function addSongToLibrary(
         title,
         artist,
         eventGroup: params.eventGroup,
+        language: params.language?.trim() || undefined,
+        mood: params.mood?.trim() || undefined,
         durationSeconds: params.durationSeconds || 210,
         durationFormatted: "3:30",
         libraryId: params.libraryId,
@@ -2264,22 +2298,7 @@ export async function addSongToLibrary(
 
     return {
       success: true,
-      song: {
-        id: data.id,
-        title: data.title,
-        artist: data.artist,
-        eventGroup: data.event_group,
-        durationSeconds: 210,
-        durationFormatted: "3:30",
-        libraryId: data.library_id,
-        audioFileName: data.audio_path || undefined,
-        youtubeVideoId: data.youtube_video_id || undefined,
-        channelName: data.channel_name || undefined,
-        thumbnailUrl: data.thumbnail_url || undefined,
-        youtubeUrl: data.youtube_url || undefined,
-        isActive: data.is_active ?? true,
-        createdAt: data.created_at,
-      },
+      song: mapDbSongRow(data),
     };
   } catch (err) {
     return {
@@ -2299,6 +2318,8 @@ export async function updateSong(
     title?: string;
     artist?: string;
     eventGroup?: WeddingEventGroup;
+    language?: string;
+    mood?: string;
     audioFileName?: string;
     youtubeUrl?: string;
     youtubeVideoId?: string;
@@ -2324,6 +2345,8 @@ export async function updateSong(
       title: params.title !== undefined ? params.title.trim() : current.title,
       artist: params.artist !== undefined ? params.artist.trim() : current.artist,
       eventGroup: params.eventGroup || current.eventGroup,
+      language: params.language !== undefined ? params.language.trim() || undefined : current.language,
+      mood: params.mood !== undefined ? params.mood.trim() || undefined : current.mood,
       audioFileName:
         params.audioFileName !== undefined ? params.audioFileName : current.audioFileName,
       youtubeUrl: params.youtubeUrl !== undefined ? params.youtubeUrl : current.youtubeUrl,
@@ -2344,6 +2367,8 @@ export async function updateSong(
     if (params.title !== undefined) updatePayload["title"] = params.title.trim();
     if (params.artist !== undefined) updatePayload["artist"] = params.artist.trim();
     if (params.eventGroup !== undefined) updatePayload["event_group"] = params.eventGroup;
+    if (params.language !== undefined) updatePayload["language"] = params.language.trim() || null;
+    if (params.mood !== undefined) updatePayload["mood"] = params.mood.trim() || null;
     if (params.audioFileName !== undefined) updatePayload["audio_path"] = params.audioFileName;
     if (params.youtubeUrl !== undefined) updatePayload["youtube_url"] = params.youtubeUrl;
     if (params.youtubeVideoId !== undefined)
@@ -2362,22 +2387,7 @@ export async function updateSong(
 
     return {
       success: true,
-      song: {
-        id: data.id,
-        title: data.title,
-        artist: data.artist,
-        eventGroup: data.event_group,
-        durationSeconds: 210,
-        durationFormatted: "3:30",
-        libraryId: data.library_id,
-        audioFileName: data.audio_path || undefined,
-        youtubeVideoId: data.youtube_video_id || undefined,
-        channelName: data.channel_name || undefined,
-        thumbnailUrl: data.thumbnail_url || undefined,
-        youtubeUrl: data.youtube_url || undefined,
-        isActive: data.is_active ?? true,
-        createdAt: data.created_at,
-      },
+      song: mapDbSongRow(data),
     };
   } catch (err) {
     return {
@@ -2439,17 +2449,36 @@ const CLIENT_CUSTOM_SONGS_STORAGE_KEY = "ta_bridals_mock_client_custom_songs";
  * CLIENT: Save client song selections and optional notes.
  */
 export async function saveClientSelections(
-  selections: Array<{ songId: string; eventGroup: WeddingEventGroup }>,
+  selections: Array<{
+    songId: string;
+    eventGroup: WeddingEventGroup;
+    purpose?: SelectionPurpose;
+  }>,
   clientId?: string,
   notes?: string,
 ): Promise<{ success: boolean; error?: string }> {
+  // Deduplicate within the same project, event, and purpose
+  const seen = new Set<string>();
+  const deduped: Array<{
+    songId: string;
+    eventGroup: WeddingEventGroup;
+    purpose: SelectionPurpose;
+  }> = [];
+  for (const s of selections) {
+    const purpose: SelectionPurpose = s.purpose || "Wedding Event";
+    const key = `${s.songId}::${s.eventGroup}::${purpose}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push({ songId: s.songId, eventGroup: s.eventGroup, purpose });
+  }
+
   // Always persist to local client selection cache so refresh works seamlessly in both modes
   if (typeof window !== "undefined") {
     try {
       const id = clientId || getClientSession()?.id || "demo-client-approved";
       const raw = localStorage.getItem(CLIENT_SELECTIONS_STORAGE_KEY);
       const map = raw ? JSON.parse(raw) : {};
-      map[id] = { selections, notes: notes || "" };
+      map[id] = { selections: deduped, notes: notes || "" };
       localStorage.setItem(CLIENT_SELECTIONS_STORAGE_KEY, JSON.stringify(map));
     } catch (err) {
       console.error("Failed to save mock selections:", err);
@@ -2474,25 +2503,34 @@ export async function saveClientSelections(
     await (supabase as any).from("client_song_selections").delete().eq("client_id", targetClientId);
 
     // Insert new selections
-    if (selections.length > 0) {
-      const rows = selections.map((s) => ({
+    if (deduped.length > 0) {
+      const rows = deduped.map((s) => ({
         client_id: targetClientId,
         song_id: s.songId,
         event_group: s.eventGroup,
+        purpose: s.purpose,
         notes: notes || null,
       }));
 
       let { error } = await (supabase as any).from("client_song_selections").insert(rows);
-      if (error && error.message?.includes("notes")) {
-        // Remote table might not have 'notes' column yet, retry without notes column
-        const rowsWithoutNotes = selections.map((s) => ({
-          client_id: targetClientId,
-          song_id: s.songId,
-          event_group: s.eventGroup,
-        }));
+      if (error && (error.message?.includes("notes") || error.message?.includes("purpose") || error.code === "42703")) {
+        // Fallback if remote table hasn't added purpose/notes columns yet
+        const legacySeen = new Set<string>();
+        const rowsLegacy = deduped
+          .filter((s) => {
+            const k = `${s.songId}::${s.eventGroup}`;
+            if (legacySeen.has(k)) return false;
+            legacySeen.add(k);
+            return true;
+          })
+          .map((s) => ({
+            client_id: targetClientId,
+            song_id: s.songId,
+            event_group: s.eventGroup,
+          }));
         const retryRes = await (supabase as any)
           .from("client_song_selections")
-          .insert(rowsWithoutNotes);
+          .insert(rowsLegacy);
         error = retryRes.error;
       }
 
@@ -2521,6 +2559,7 @@ export async function addClientCustomSongRequest(
     songTitle: string;
     artistOrDetails?: string | undefined;
     eventGroup: WeddingEventGroup;
+    purpose?: SelectionPurpose | undefined;
     notes?: string | undefined;
     youtubeUrl?: string | undefined;
   },
@@ -2530,6 +2569,7 @@ export async function addClientCustomSongRequest(
     songTitle: request.songTitle.trim(),
     artistOrDetails: request.artistOrDetails?.trim() || undefined,
     eventGroup: request.eventGroup,
+    purpose: request.purpose || "Wedding Event",
     notes: request.notes?.trim() || undefined,
     youtubeUrl: request.youtubeUrl?.trim() || undefined,
     createdAt: new Date().toISOString(),
@@ -2548,19 +2588,34 @@ export async function addClientCustomSongRequest(
   }
 
   // Attempt database persistence if available
-  try {
-    await (supabase as any).from("client_custom_song_requests").insert({
-      id: newReq.id,
-      client_id: clientId,
-      song_title: newReq.songTitle,
-      artist_or_details: newReq.artistOrDetails || null,
-      event_group: newReq.eventGroup,
-      notes: newReq.notes || null,
-      youtube_url: newReq.youtubeUrl || null,
-      created_at: newReq.createdAt,
-    });
-  } catch {
-    // Falls back gracefully to local storage
+  if (!songLibraryConfig.isMockMode && isUUID(clientId)) {
+    try {
+      const { error } = await (supabase as any).from("client_custom_song_requests").insert({
+        id: newReq.id,
+        client_id: clientId,
+        song_title: newReq.songTitle,
+        artist_or_details: newReq.artistOrDetails || null,
+        event_group: newReq.eventGroup,
+        purpose: newReq.purpose || "Wedding Event",
+        notes: newReq.notes || null,
+        youtube_url: newReq.youtubeUrl || null,
+        created_at: newReq.createdAt,
+      });
+      if (error && (error.code === "42703" || error.message?.includes("purpose"))) {
+        await (supabase as any).from("client_custom_song_requests").insert({
+          id: newReq.id,
+          client_id: clientId,
+          song_title: newReq.songTitle,
+          artist_or_details: newReq.artistOrDetails || null,
+          event_group: newReq.eventGroup,
+          notes: newReq.notes || null,
+          youtube_url: newReq.youtubeUrl || null,
+          created_at: newReq.createdAt,
+        });
+      }
+    } catch {
+      // Falls back gracefully to local storage
+    }
   }
 
   return { success: true, customRequest: newReq };
@@ -2572,6 +2627,31 @@ export async function addClientCustomSongRequest(
 export async function getClientCustomSongRequests(
   clientId: string,
 ): Promise<ClientCustomSongRequest[]> {
+  if (!songLibraryConfig.isMockMode && isUUID(clientId)) {
+    try {
+      const { data, error } = await (supabase as any)
+        .from("client_custom_song_requests")
+        .select("*")
+        .eq("client_id", clientId)
+        .order("created_at", { ascending: false });
+
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data.map((d: any) => ({
+          id: d.id,
+          songTitle: d.song_title,
+          artistOrDetails: d.artist_or_details || undefined,
+          eventGroup: d.event_group as WeddingEventGroup,
+          purpose: (d.purpose as SelectionPurpose) || "Wedding Event",
+          notes: d.notes || undefined,
+          youtubeUrl: d.youtube_url || undefined,
+          createdAt: d.created_at,
+        }));
+      }
+    } catch {
+      // local fallback
+    }
+  }
+
   if (typeof window !== "undefined") {
     try {
       const raw = localStorage.getItem(CLIENT_CUSTOM_SONGS_STORAGE_KEY);
@@ -2586,28 +2666,6 @@ export async function getClientCustomSongRequests(
     }
   }
 
-  try {
-    const { data, error } = await (supabase as any)
-      .from("client_custom_song_requests")
-      .select("*")
-      .eq("client_id", clientId)
-      .order("created_at", { ascending: false });
-
-    if (!error && data && data.length > 0) {
-      return data.map((d: any) => ({
-        id: d.id,
-        songTitle: d.song_title,
-        artistOrDetails: d.artist_or_details || undefined,
-        eventGroup: d.event_group as WeddingEventGroup,
-        notes: d.notes || undefined,
-        youtubeUrl: d.youtube_url || undefined,
-        createdAt: d.created_at,
-      }));
-    }
-  } catch {
-    // local fallback
-  }
-
   return [];
 }
 
@@ -2617,8 +2675,17 @@ export async function getClientCustomSongRequests(
  */
 export async function getClientSelections(
   clientId: string,
-): Promise<Array<{ id: string; clientId: string; songId: string; eventGroup: WeddingEventGroup }>> {
-  // If not mock mode and valid UUID, query Supabase first so admin gets live selections
+): Promise<
+  Array<{
+    id: string;
+    clientId: string;
+    songId: string;
+    eventGroup: WeddingEventGroup;
+    purpose: SelectionPurpose;
+    notes?: string;
+  }>
+> {
+  // If not mock mode and valid UUID, query Supabase first so admin & client get live selections
   if (!songLibraryConfig.isMockMode && isUUID(clientId)) {
     try {
       const { data, error } = await (supabase as any)
@@ -2632,6 +2699,8 @@ export async function getClientSelections(
           clientId: row.client_id,
           songId: row.song_id,
           eventGroup: row.event_group as WeddingEventGroup,
+          purpose: (row.purpose as SelectionPurpose) || "Wedding Event",
+          notes: row.notes || undefined,
         }));
       }
     } catch (err) {
@@ -2646,14 +2715,19 @@ export async function getClientSelections(
       if (raw) {
         const map = JSON.parse(raw);
         const stored = map[clientId];
-        const userSelections: Array<{ songId: string; eventGroup: WeddingEventGroup }> =
-          Array.isArray(stored) ? stored : stored?.selections || [];
+        const userSelections: Array<{
+          songId: string;
+          eventGroup: WeddingEventGroup;
+          purpose?: SelectionPurpose;
+        }> = Array.isArray(stored) ? stored : stored?.selections || [];
         if (userSelections.length > 0) {
           return userSelections.map((s, idx) => ({
             id: `sel-${idx}`,
             clientId,
             songId: s.songId,
             eventGroup: s.eventGroup,
+            purpose: s.purpose || "Wedding Event",
+            notes: !Array.isArray(stored) ? stored?.notes || undefined : undefined,
           }));
         }
       }
@@ -2670,6 +2744,7 @@ export async function getClientSelections(
  */
 export async function getClientCompleteSelections(clientId: string): Promise<{
   selectedSongs: SongItem[];
+  selections: Array<ClientSongSelectionItem & { song: SongItem }>;
   customRequests: ClientCustomSongRequest[];
   notes?: string | undefined;
 }> {
@@ -2757,8 +2832,37 @@ export async function getClientCompleteSelections(clientId: string): Promise<{
     }
   }
 
+  const selections = rawSelections.map((sel) => {
+    const foundSong =
+      selectedSongs.find((s) => s.id === sel.songId) || {
+        id: sel.songId,
+        title: "Selected Track",
+        artist: "Wedding Soundtrack",
+        eventGroup: sel.eventGroup,
+        durationSeconds: 210,
+        durationFormatted: "3:30",
+        libraryId: "",
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      };
+    return {
+      id: sel.id,
+      clientId: sel.clientId,
+      songId: sel.songId,
+      eventGroup: sel.eventGroup,
+      purpose: sel.purpose || "Wedding Event",
+      notes: sel.notes,
+      song: foundSong,
+    };
+  });
+
+  if (!notes) {
+    notes = rawSelections.find((r) => r.notes)?.notes;
+  }
+
   return {
     selectedSongs,
+    selections,
     customRequests,
     notes,
   };
@@ -2959,22 +3063,7 @@ export async function getAllSharedSongs(): Promise<SongItem[]> {
       return getStoredSongs().filter((s) => activeSet.has(s.libraryId) && s.isActive !== false);
     }
 
-    return (data || []).map((s: any) => ({
-      id: s.id,
-      title: s.title,
-      artist: s.artist || "Unknown Artist",
-      eventGroup: s.event_group as WeddingEventGroup,
-      durationSeconds: 210,
-      durationFormatted: "3:30",
-      libraryId: s.library_id,
-      audioFileName: s.audio_path || undefined,
-      youtubeVideoId: s.youtube_video_id || undefined,
-      channelName: s.channel_name || undefined,
-      thumbnailUrl: s.thumbnail_url || undefined,
-      youtubeUrl: s.youtube_url || undefined,
-      isActive: s.is_active ?? true,
-      createdAt: s.created_at,
-    }));
+    return (data || []).map(mapDbSongRow);
   } catch (err) {
     console.error("Failed to load shared songs, falling back to local cache:", err);
     return getStoredSongs().filter((s) => s.isActive !== false);

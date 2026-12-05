@@ -28,7 +28,7 @@ describe("Client approval and portal access flow", () => {
     await clientSignOut();
   });
 
-  it("signs up a client with normalized 10-digit phone and pending status without ReferenceError", async () => {
+  it("signs up a client with normalized 10-digit phone and immediate approved access without ReferenceError", async () => {
     const res = await clientSignUp({
       fullName: "Aarav",
       partnerName: "Meera",
@@ -42,10 +42,10 @@ describe("Client approval and portal access flow", () => {
     expect(res.success).toBe(true);
     expect(res.client).toBeDefined();
     expect(res.client?.phone).toBe("9876543210");
-    expect(res.client?.approvalStatus).toBe("pending");
+    expect(res.client?.approvalStatus).toBe("approved");
   });
 
-  it("persists admin approval, allows login by mobile and email, retains approval across session restore, and supports sign-out/re-login", async () => {
+  it("allows direct login by mobile and email without admin approval, retains access across session restore, and supports sign-out/re-login", async () => {
     const signup = await clientSignUp({
       fullName: "Kabir",
       partnerName: "Zoya",
@@ -59,10 +59,10 @@ describe("Client approval and portal access flow", () => {
     expect(signup.success).toBe(true);
     const clientId = signup.client!.id;
 
-    // Pending client sees pending status on login
-    const pendingLogin = await clientLogin("9811122233", "Password123!");
-    expect(pendingLogin.success).toBe(true);
-    expect(pendingLogin.client?.approvalStatus).toBe("pending");
+    // Newly signed-up client has direct portal access on login
+    const directLogin = await clientLogin("9811122233", "Password123!");
+    expect(directLogin.success).toBe(true);
+    expect(directLogin.client?.approvalStatus).toBe("approved");
 
     // Admin approves client
     const approval = await approveClient(clientId);

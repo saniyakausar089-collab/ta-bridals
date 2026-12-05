@@ -3,25 +3,34 @@
  */
 
 export const WEDDING_EVENT_GROUPS = [
+  "Haldi",
+  "Nikah",
+  "Ruksati",
+  "Reception",
+  "Pre-wedding",
+  "Wedding Highlights",
+  "Cinematic Videos",
   "Bride Entry",
   "Groom Entry",
   "Couple Entry",
-  "Haldi",
   "Mehendi",
   "Sangeet",
   "Wedding Ceremony",
   "Varmala/Jaimala",
   "Pheras",
-  "Reception",
   "First Dance",
   "Couple Portraits",
   "Family Moments",
   "Emotional/Romantic Moments",
   "Grand Finale",
+  "Other wedding events",
   "Custom Event",
 ] as const;
 
 export type WeddingEventGroup = (typeof WEDDING_EVENT_GROUPS)[number];
+
+export const SELECTION_PURPOSES = ["Wedding Event", "DVD", "Edited Videos"] as const;
+export type SelectionPurpose = (typeof SELECTION_PURPOSES)[number];
 
 export type ClientApprovalStatus = "pending" | "approved" | "rejected";
 
@@ -48,6 +57,8 @@ export interface SongItem {
   title: string;
   artist: string;
   eventGroup: WeddingEventGroup;
+  language?: string | undefined;
+  mood?: string | undefined;
   durationSeconds: number;
   durationFormatted: string;
   libraryId: string;
@@ -60,6 +71,16 @@ export interface SongItem {
   isActive?: boolean | undefined;
   tags?: string[] | undefined;
   createdAt: string;
+}
+
+export interface ClientSongSelectionItem {
+  id?: string | undefined;
+  clientId?: string | undefined;
+  songId: string;
+  eventGroup: WeddingEventGroup;
+  purpose: SelectionPurpose;
+  notes?: string | undefined;
+  createdAt?: string | undefined;
 }
 
 export interface SongLibraryRecord {
@@ -78,6 +99,7 @@ export interface ClientCustomSongRequest {
   songTitle: string;
   artistOrDetails?: string | undefined;
   eventGroup: WeddingEventGroup;
+  purpose?: SelectionPurpose | undefined;
   notes?: string | undefined;
   youtubeUrl?: string | undefined;
   createdAt: string;
@@ -88,6 +110,7 @@ export interface ClientSongSelection {
   clientId: string;
   libraryId: string;
   selectedSongIds: string[];
+  selections?: ClientSongSelectionItem[] | undefined;
   customRequests?: ClientCustomSongRequest[] | undefined;
   notes?: string | undefined;
   status: "draft" | "submitted" | "locked";

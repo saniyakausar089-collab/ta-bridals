@@ -4,11 +4,14 @@ import {
   Disc3,
   ExternalLink,
   FileText,
+  Film,
   FolderHeart,
   Heart,
   Home,
+  Languages,
   ListMusic,
   Music2,
+  Pause,
   Play,
   Plus,
   Search,
@@ -21,24 +24,55 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { extractYouTubeVideoId } from "@/lib/songLibraryService";
 import {
+  SELECTION_PURPOSES,
   WEDDING_EVENT_GROUPS,
   type ClientCustomSongRequest,
   type ClientProfile,
+  type ClientSongSelectionItem,
+  type SelectionPurpose,
   type SongItem,
   type WeddingEventGroup,
 } from "@/types/songLibrary";
 
 type PortalTab = "home" | "categories" | "add-song" | "selected";
 
+function formatSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+
 export interface ClientSongPortalExperienceProps {
   session: ClientProfile;
   songs: SongItem[];
   loadingSongs: boolean;
+  selections?: ClientSongSelectionItem[];
+  onAddSelection?: (
+    songId: string,
+    eventGroup: WeddingEventGroup,
+    purpose: SelectionPurpose,
+  ) => { added: boolean; duplicate?: boolean };
+  onUpdateSelection?: (
+    oldItem: { songId: string; eventGroup: WeddingEventGroup; purpose: SelectionPurpose },
+    nextEventGroup: WeddingEventGroup,
+    nextPurpose: SelectionPurpose,
+  ) => { updated: boolean; duplicate?: boolean };
+  onRemoveSelection?: (
+    songId: string,
+    eventGroup: WeddingEventGroup,
+    purpose: SelectionPurpose,
+  ) => void;
   selectedSongIds: Set<string>;
   onToggleSongSelect: (songId: string) => void;
   selectedLibraryFilter: string;
   onSelectLibraryFilter: (libId: string) => void;
   playingSongId: string | null;
+  isAudioPlaying?: boolean;
+  audioCurrentTime?: number;
+  audioDuration?: number;
+  onSeekAudio?: (seconds: number) => void;
+  onCloseAudioPlayer?: () => void;
   onTogglePlay: (song: SongItem) => void;
   activeYouTubeVideoId: string | null;
   onOpenYouTube: (videoId: string | null) => void;
@@ -47,6 +81,7 @@ export interface ClientSongPortalExperienceProps {
     songTitle: string;
     artistOrDetails?: string;
     eventGroup: WeddingEventGroup;
+    purpose?: SelectionPurpose;
     youtubeUrl?: string;
     notes?: string;
   }) => Promise<{ success: boolean; error?: string }>;
@@ -61,11 +96,20 @@ export function ClientSongPortalExperience({
   session,
   songs,
   loadingSongs,
+  selections,
+  onAddSelection,
+  onUpdateSelection,
+  onRemoveSelection,
   selectedSongIds,
   onToggleSongSelect,
   selectedLibraryFilter,
   onSelectLibraryFilter,
   playingSongId,
+  isAudioPlaying = false,
+  audioCurrentTime = 0,
+  audioDuration = 0,
+  onSeekAudio,
+  onCloseAudioPlayer,
   onTogglePlay,
   activeYouTubeVideoId,
   onOpenYouTube,
@@ -80,6 +124,14 @@ export function ClientSongPortalExperience({
   const [activeTab, setActiveTab] = useState<PortalTab>("home");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
+  const [languageFilter, setLanguageFilter] = useState<string>("all");
+  const [moodFilter, setMoodFilter] = useState<string>("all");
+  const [selectedPurposeFilter, setSelectedPurposeFilter] = useState<string>("all");
+
+  // Per-card quick assignment state (songId -> { eventGroup, purpose })
+  const [cardTargets, setCardTargets] = useState<
+    Record<string, { eventGroup?: WeddingEventGroup; purpose?: SelectionPurpose }>
+  >({});
 
   // Add Song state (Method A: YouTube, Method B: Manual)
   const [addMethod, setAddMethod] = useState<"youtube" | "manual">("youtube");
@@ -88,6 +140,7 @@ export function ClientSongPortalExperience({
   const [ytArtist, setYtArtist] = useState("");
   const [ytLanguage, setYtLanguage] = useState("");
   const [ytEventGroup, setYtEventGroup] = useState<WeddingEventGroup>("Haldi");
+  const [ytPurpose, setYtPurpose] = useState<SelectionPurpose>("Wedding Event");
   const [ytNotes, setYtNotes] = useState("");
 
   const [manTitle, setManTitle] = useState("");
@@ -96,6 +149,7 @@ export function ClientSongPortalExperience({
   const [manAlbum, setManAlbum] = useState("");
   const [manUrl, setManUrl] = useState("");
   const [manEventGroup, setManEventGroup] = useState<WeddingEventGroup>("Haldi");
+  const [manPurpose, setManPurpose] = useState<SelectionPurpose>("Wedding Event");
   const [manNotes, setManNotes] = useState("");
 
   const [submittingCustom, setSubmittingCustom] = useState(false);
@@ -103,20 +157,67 @@ export function ClientSongPortalExperience({
     null,
   );
 
+  // Derive unified selections list (supports both full multi-purpose selections and legacy Set prop)
+  const effectiveSelections: ClientSongSelectionItem[] = useMemo(() => {
+    if (selections) return selections;
+    return songs
+      .filter((s) => selectedSongIds.has(s.id))
+      .map((s) => ({
+        songId: s.id,
+        eventGroup: s.eventGroup,
+        purpose: "Wedding Event" as SelectionPurpose,
+      }));
+  }, [selections, songs, selectedSongIds]);
+
+  const songById = useMemo(() => new Map(songs.map((s) => [s.id, s])), [songs]);
+
   const libraryFilteredSongs = useMemo(() => {
     if (selectedLibraryFilter === "all") return songs;
     return songs.filter((s) => s.libraryId === selectedLibraryFilter);
   }, [songs, selectedLibraryFilter]);
 
-  const searchedSongs = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return libraryFilteredSongs;
-    return libraryFilteredSongs.filter((s) =>
-      `${s.title} ${s.artist} ${s.eventGroup} ${(s.tags || []).join(" ")}`.toLowerCase().includes(q),
-    );
-  }, [libraryFilteredSongs, searchQuery]);
+  const availableLanguages = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of libraryFilteredSongs) {
+      if (s.language && s.language.trim()) set.add(s.language.trim());
+    }
+    return Array.from(set).sort();
+  }, [libraryFilteredSongs]);
 
-  // Top / Featured songs from actual library data (ordered by newest created_at, no fake stats)
+  const availableMoods = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of libraryFilteredSongs) {
+      if (s.mood && s.mood.trim()) set.add(s.mood.trim());
+      for (const t of s.tags || []) {
+        if (t && t.trim()) set.add(t.trim());
+      }
+    }
+    return Array.from(set).sort();
+  }, [libraryFilteredSongs]);
+
+  const filteredSongs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return libraryFilteredSongs.filter((s) => {
+      if (activeCategory !== "all" && s.eventGroup !== activeCategory) return false;
+      if (
+        languageFilter !== "all" &&
+        (s.language || "").trim().toLowerCase() !== languageFilter.toLowerCase()
+      ) {
+        return false;
+      }
+      if (moodFilter !== "all") {
+        const moodMatch =
+          (s.mood || "").trim().toLowerCase() === moodFilter.toLowerCase() ||
+          (s.tags || []).some((t) => t.trim().toLowerCase() === moodFilter.toLowerCase());
+        if (!moodMatch) return false;
+      }
+      if (!q) return true;
+      return `${s.title} ${s.artist} ${s.eventGroup} ${s.language || ""} ${s.mood || ""} ${(s.tags || []).join(" ")}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [libraryFilteredSongs, searchQuery, activeCategory, languageFilter, moodFilter]);
+
   const topSongs = useMemo(() => {
     return [...libraryFilteredSongs]
       .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
@@ -131,35 +232,39 @@ export function ClientSongPortalExperience({
     return counts;
   }, [libraryFilteredSongs]);
 
-  const totalSelectedCount = selectedSongIds.size + customSongRequests.length;
+  const totalSelectedCount = effectiveSelections.length + customSongRequests.length;
 
-  // Group selected library songs + custom requests by Wedding Event for "My Selected Songs"
-  const groupedSelections = useMemo(() => {
+  const groupedByPurpose = useMemo(() => {
     const map = new Map<
       string,
       {
-        librarySongs: SongItem[];
+        items: Array<{ selection: ClientSongSelectionItem; song: SongItem | undefined }>;
         customSongs: ClientCustomSongRequest[];
       }
     >();
 
-    for (const s of songs) {
-      if (!selectedSongIds.has(s.id)) continue;
-      if (!map.has(s.eventGroup)) {
-        map.set(s.eventGroup, { librarySongs: [], customSongs: [] });
+    for (const sel of effectiveSelections) {
+      const purposeKey = sel.purpose || "Wedding Event";
+      if (selectedPurposeFilter !== "all" && purposeKey !== selectedPurposeFilter) continue;
+      if (!map.has(purposeKey)) {
+        map.set(purposeKey, { items: [], customSongs: [] });
       }
-      map.get(s.eventGroup)!.librarySongs.push(s);
+      map.get(purposeKey)!.items.push({ selection: sel, song: songById.get(sel.songId) });
     }
 
     for (const req of customSongRequests) {
-      if (!map.has(req.eventGroup)) {
-        map.set(req.eventGroup, { librarySongs: [], customSongs: [] });
+      const purposeKey = req.purpose || "Wedding Event";
+      if (selectedPurposeFilter !== "all" && purposeKey !== selectedPurposeFilter) continue;
+      if (!map.has(purposeKey)) {
+        map.set(purposeKey, { items: [], customSongs: [] });
       }
-      map.get(req.eventGroup)!.customSongs.push(req);
+      map.get(purposeKey)!.customSongs.push(req);
     }
 
     return Array.from(map.entries());
-  }, [songs, selectedSongIds, customSongRequests]);
+  }, [effectiveSelections, customSongRequests, songById, selectedPurposeFilter]);
+
+  const playingSong = playingSongId ? songById.get(playingSongId) : undefined;
 
   async function handleSubmitYouTube(e: React.FormEvent) {
     e.preventDefault();
@@ -184,13 +289,14 @@ export function ClientSongPortalExperience({
     const dup = customSongRequests.some(
       (r) =>
         r.eventGroup === ytEventGroup &&
+        (r.purpose || "Wedding Event") === ytPurpose &&
         (r.songTitle.toLowerCase() === ytTitle.trim().toLowerCase() ||
           (r.youtubeUrl && r.youtubeUrl.trim() === trimmedUrl)),
     );
     if (dup) {
       setAddMessage({
         type: "error",
-        text: "This song is already in your requests for this wedding event.",
+        text: `This song is already in your requests for ${ytEventGroup} (${ytPurpose}).`,
       });
       return;
     }
@@ -204,6 +310,7 @@ export function ClientSongPortalExperience({
       songTitle: ytTitle.trim(),
       artistOrDetails: artistDetails || undefined,
       eventGroup: ytEventGroup,
+      purpose: ytPurpose,
       youtubeUrl: trimmedUrl,
       notes: ytNotes.trim() || undefined,
     });
@@ -214,7 +321,7 @@ export function ClientSongPortalExperience({
     } else {
       setAddMessage({
         type: "success",
-        text: `Added "${ytTitle.trim()}" to ${ytEventGroup}!`,
+        text: `Added "${ytTitle.trim()}" to ${ytEventGroup} (${ytPurpose})!`,
       });
       setYtUrl("");
       setYtTitle("");
@@ -235,12 +342,13 @@ export function ClientSongPortalExperience({
     const dup = customSongRequests.some(
       (r) =>
         r.eventGroup === manEventGroup &&
+        (r.purpose || "Wedding Event") === manPurpose &&
         r.songTitle.toLowerCase() === manTitle.trim().toLowerCase(),
     );
     if (dup) {
       setAddMessage({
         type: "error",
-        text: "This song is already in your requests for this wedding event.",
+        text: `This song is already in your requests for ${manEventGroup} (${manPurpose}).`,
       });
       return;
     }
@@ -258,6 +366,7 @@ export function ClientSongPortalExperience({
       songTitle: manTitle.trim(),
       artistOrDetails: details || undefined,
       eventGroup: manEventGroup,
+      purpose: manPurpose,
       youtubeUrl: manUrl.trim() || undefined,
       notes: manNotes.trim() || undefined,
     });
@@ -268,7 +377,7 @@ export function ClientSongPortalExperience({
     } else {
       setAddMessage({
         type: "success",
-        text: `Added "${manTitle.trim()}" to ${manEventGroup}!`,
+        text: `Added "${manTitle.trim()}" to ${manEventGroup} (${manPurpose})!`,
       });
       setManTitle("");
       setManArtist("");
@@ -280,107 +389,284 @@ export function ClientSongPortalExperience({
   }
 
   function renderSongCard(song: SongItem) {
-    const isSelected = selectedSongIds.has(song.id);
+    const songSelections = effectiveSelections.filter((s) => s.songId === song.id);
+    const isSelectedAnywhere = songSelections.length > 0;
+    const isPlayingThis = playingSongId === song.id && isAudioPlaying;
+    const target = cardTargets[song.id] || {};
+    const chosenEvent =
+      target.eventGroup ||
+      (activeCategory !== "all" ? (activeCategory as WeddingEventGroup) : song.eventGroup);
+    const chosenPurpose: SelectionPurpose = target.purpose || "Wedding Event";
+    const isExactSelected = songSelections.some(
+      (s) => s.eventGroup === chosenEvent && s.purpose === chosenPurpose,
+    );
+
+    const handleAddClick = () => {
+      if (onAddSelection) {
+        onAddSelection(song.id, chosenEvent, chosenPurpose);
+      } else {
+        onToggleSongSelect(song.id);
+      }
+    };
+
     return (
       <div
         key={song.id}
-        className={`group flex flex-col justify-between rounded-2xl border p-4 transition-all ${
-          isSelected
-            ? "border-[#c56c7d]/70 bg-[#762d40]/20 shadow-[0_0_24px_rgba(197,108,125,0.18)]"
-            : "border-[#30282e] bg-[#151317] hover:border-[#c56c7d]/40 hover:bg-[#1b181d]"
+        className={`group flex flex-col justify-between overflow-hidden rounded-2xl border transition-all duration-300 ${
+          isSelectedAnywhere
+            ? "border-[#c56c7d]/70 bg-gradient-to-b from-[#23141a] to-[#151317] shadow-[0_8px_30px_rgba(197,108,125,0.16)]"
+            : "border-[#30282e] bg-[#151317] hover:border-[#c56c7d]/40 hover:bg-[#1a161c]"
         }`}
       >
-        <div>
-          <div className="flex items-start gap-3">
-            {song.youtubeVideoId ? (
-              <button
-                type="button"
-                onClick={() => onOpenYouTube(song.youtubeVideoId!)}
-                className="relative size-14 shrink-0 overflow-hidden rounded-xl border border-[#30282e]"
-                title="Play YouTube video"
-              >
-                {song.thumbnailUrl ? (
-                  <img
-                    src={song.thumbnailUrl}
-                    alt={song.title}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-red-600 text-white">
-                    <Youtube className="size-5" />
-                  </div>
-                )}
-                <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-85 transition-opacity group-hover:opacity-100">
-                  <Play className="size-4 text-white" />
-                </div>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onTogglePlay(song)}
-                className={`flex size-14 shrink-0 items-center justify-center rounded-xl border border-[#30282e] transition-colors ${
-                  playingSongId === song.id
-                    ? "bg-[#c56c7d] text-[#0b0a0c]"
-                    : "bg-[#100d10] text-[#e7a0ad] hover:bg-[#242026]"
-                }`}
-                title="Play audio preview"
-              >
-                <Disc3 className={`size-6 ${playingSongId === song.id ? "animate-spin" : ""}`} />
-              </button>
-            )}
-
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-serif text-base text-[#f7f0ee]">{song.title}</p>
-              <p className="mt-0.5 truncate text-xs text-[#b8adb2]">
-                {song.artist || "Studio Curated"}
-              </p>
-              <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                <span className="rounded-full border border-[#30282e] bg-[#100d10] px-2 py-0.5 text-[10px] text-[#d9b98c]">
-                  {song.eventGroup}
-                </span>
-                {song.youtubeUrl && (
-                  <a
-                    href={song.youtubeUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[10px] text-[#e7a0ad] hover:underline"
-                  >
-                    <Youtube className="size-3" /> YouTube
-                  </a>
-                )}
-              </div>
+        {/* Artwork Header */}
+        <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#100d10]">
+          {song.thumbnailUrl ? (
+            <img
+              src={song.thumbnailUrl}
+              alt={song.title}
+              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#2a1720] via-[#171319] to-[#100d10]">
+              <Disc3
+                className={`size-12 text-[#e7a0ad]/60 ${isPlayingThis ? "animate-spin" : ""}`}
+              />
             </div>
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0b0a0c] via-black/25 to-transparent" />
+
+          {/* Top Badges */}
+          <div className="absolute left-3 right-3 top-3 flex items-start justify-between gap-2">
+            <span className="rounded-full border border-white/15 bg-black/60 px-2.5 py-0.5 text-[10px] font-medium text-[#d9b98c] backdrop-blur-md">
+              {song.eventGroup}
+            </span>
+            {song.durationFormatted && song.durationFormatted !== "0:00" && (
+              <span className="rounded-full bg-black/60 px-2 py-0.5 text-[10px] text-[#f7f0ee]/80 backdrop-blur-md">
+                {song.durationFormatted}
+              </span>
+            )}
+          </div>
+
+          {/* Play / Preview Overlay Button */}
+          <button
+            type="button"
+            onClick={() => {
+              if (song.youtubeVideoId && !song.audioFileName) {
+                onOpenYouTube(song.youtubeVideoId);
+              } else {
+                onTogglePlay(song);
+              }
+            }}
+            aria-label={isPlayingThis ? `Pause ${song.title}` : `Play ${song.title}`}
+            className="absolute bottom-3 right-3 flex size-10 items-center justify-center rounded-full bg-[#c56c7d] text-[#0b0a0c] shadow-lg transition-transform hover:scale-105 hover:bg-[#e7a0ad]"
+          >
+            {isPlayingThis ? <Pause className="size-4" /> : <Play className="ml-0.5 size-4" />}
+          </button>
+
+          {/* Song Title & Artist on Artwork Bottom */}
+          <div className="absolute bottom-3 left-3 right-16 min-w-0">
+            <p className="truncate font-serif text-base font-medium text-[#f7f0ee] drop-shadow">
+              {song.title}
+            </p>
+            <p className="truncate text-xs text-[#d6c9cf]">{song.artist || "Studio Curated"}</p>
           </div>
         </div>
 
-        <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#30282e]/60 pt-3">
-          <span className="text-[11px] text-[#82767d]">
-            {song.durationFormatted && song.durationFormatted !== "0:00"
-              ? song.durationFormatted
-              : "Audio / Reference"}
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => onToggleSongSelect(song.id)}
-            className={
-              isSelected
-                ? "h-8 bg-emerald-600/20 text-xs text-emerald-200 border border-emerald-500/40 hover:bg-emerald-600/30"
-                : "h-8 bg-[#c56c7d] text-xs text-[#0b0a0c] hover:bg-[#e7a0ad]"
-            }
-          >
-            {isSelected ? (
-              <>
-                <CheckCircle2 className="mr-1 size-3.5" />
-                Selected
-              </>
-            ) : (
-              <>
-                <Plus className="mr-1 size-3.5" />
-                Add to My Selection
-              </>
+        {/* Metadata & Multi-Purpose Selection Controls */}
+        <div className="flex flex-1 flex-col justify-between p-4 pt-3">
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {song.language && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#30282e] bg-[#100d10] px-2 py-0.5 text-[10px] text-[#b8adb2]">
+                  <Languages className="size-2.5 text-[#d9b98c]" />
+                  {song.language}
+                </span>
+              )}
+              {song.mood && (
+                <span className="rounded-full border border-[#30282e] bg-[#100d10] px-2 py-0.5 text-[10px] text-[#e7a0ad]">
+                  {song.mood}
+                </span>
+              )}
+              {song.youtubeUrl && (
+                <a
+                  href={song.youtubeUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#30282e] bg-[#100d10] px-2 py-0.5 text-[10px] text-[#e7a0ad] hover:underline"
+                >
+                  <Youtube className="size-2.5 text-red-400" /> Watch
+                </a>
+              )}
+            </div>
+
+            {isSelectedAnywhere && (
+              <div className="flex flex-wrap gap-1">
+                {songSelections.map((sel) => (
+                  <span
+                    key={`${sel.songId}-${sel.eventGroup}-${sel.purpose}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200"
+                  >
+                    <CheckCircle2 className="size-2.5" />
+                    {sel.eventGroup} · {sel.purpose}
+                  </span>
+                ))}
+              </div>
             )}
-          </Button>
+          </div>
+
+          {/* Target Event + Purpose + Add Button */}
+          <div className="mt-3 space-y-2 border-t border-[#30282e]/60 pt-3">
+            {onAddSelection && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  aria-label={`Event for ${song.title}`}
+                  value={chosenEvent}
+                  onChange={(e) =>
+                    setCardTargets((prev) => ({
+                      ...prev,
+                      [song.id]: {
+                        ...prev[song.id],
+                        eventGroup: e.target.value as WeddingEventGroup,
+                      },
+                    }))
+                  }
+                  className="h-7 rounded-md border border-[#30282e] bg-[#0b0a0c] px-2 text-[11px] text-[#f7f0ee]"
+                >
+                  {WEDDING_EVENT_GROUPS.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label={`Purpose for ${song.title}`}
+                  value={chosenPurpose}
+                  onChange={(e) =>
+                    setCardTargets((prev) => ({
+                      ...prev,
+                      [song.id]: {
+                        ...prev[song.id],
+                        purpose: e.target.value as SelectionPurpose,
+                      },
+                    }))
+                  }
+                  className="h-7 rounded-md border border-[#30282e] bg-[#0b0a0c] px-2 text-[11px] text-[#d9b98c]"
+                >
+                  {SELECTION_PURPOSES.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleAddClick}
+              className={
+                isExactSelected
+                  ? "h-8 w-full border border-emerald-500/40 bg-emerald-600/20 text-xs text-emerald-200 hover:bg-emerald-600/30"
+                  : "h-8 w-full bg-[#c56c7d] text-xs font-medium text-[#0b0a0c] hover:bg-[#e7a0ad]"
+              }
+            >
+              {isExactSelected ? (
+                <>
+                  <CheckCircle2 className="mr-1.5 size-3.5" />
+                  Selected for {chosenPurpose}
+                </>
+              ) : (
+                <>
+                  <Plus className="mr-1.5 size-3.5" />
+                  Add to My Selection
+                </>
+              )}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderFilterBar() {
+    return (
+      <div className="space-y-3 rounded-2xl border border-[#30282e] bg-[#151317] p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#82767d]" />
+            <Input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search songs, artists, or wedding events..."
+              className="border-[#30282e] bg-[#0b0a0c] pl-9 text-xs text-[#f7f0ee]"
+            />
+          </div>
+
+          {availableLanguages.length > 0 && (
+            <select
+              aria-label="Filter by language"
+              value={languageFilter}
+              onChange={(e) => setLanguageFilter(e.target.value)}
+              className="h-9 rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#f7f0ee]"
+            >
+              <option value="all">All Languages</option>
+              {availableLanguages.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {availableMoods.length > 0 && (
+            <select
+              aria-label="Filter by mood"
+              value={moodFilter}
+              onChange={(e) => setMoodFilter(e.target.value)}
+              className="h-9 rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#f7f0ee]"
+            >
+              <option value="all">All Moods</option>
+              {availableMoods.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        {/* Category Filter Pills */}
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveCategory("all")}
+            className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+              activeCategory === "all"
+                ? "bg-[#c56c7d] text-[#0b0a0c]"
+                : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:text-[#f7f0ee]"
+            }`}
+          >
+            All ({libraryFilteredSongs.length})
+          </button>
+          {WEDDING_EVENT_GROUPS.map((grp) => {
+            const count = categoryCounts.get(grp) ?? 0;
+            if (count === 0) return null;
+            return (
+              <button
+                key={grp}
+                type="button"
+                onClick={() => setActiveCategory(grp)}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  activeCategory === grp
+                    ? "bg-[#c56c7d] text-[#0b0a0c]"
+                    : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:text-[#f7f0ee]"
+                }`}
+              >
+                {grp} ({count})
+              </button>
+            );
+          })}
         </div>
       </div>
     );
@@ -390,7 +676,11 @@ export function ClientSongPortalExperience({
     <div className="space-y-6">
       {/* Top Portal Navigation */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#30282e] bg-[#151317] p-2.5">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Client Song Portal Navigation">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="tablist"
+          aria-label="Client Song Portal Navigation"
+        >
           {[
             { id: "home" as PortalTab, label: "Home", icon: Home },
             { id: "categories" as PortalTab, label: "Song Categories", icon: ListMusic },
@@ -409,7 +699,7 @@ export function ClientSongPortalExperience({
               onClick={() => setActiveTab(id)}
               className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors ${
                 activeTab === id
-                  ? "bg-[#762d40]/60 text-[#e7a0ad] border border-[#c56c7d]/40"
+                  ? "border border-[#c56c7d]/40 bg-[#762d40]/60 text-[#e7a0ad]"
                   : "text-[#b8adb2] hover:bg-[#1b181d] hover:text-[#f7f0ee]"
               }`}
             >
@@ -470,8 +760,7 @@ export function ClientSongPortalExperience({
       {/* 1. CLIENT PORTAL HOME */}
       {activeTab === "home" && (
         <div className="space-y-6">
-          {/* Welcome Banner */}
-          <section className="relative overflow-hidden rounded-2xl border border-[#30282e] bg-gradient-to-br from-[#1b1216] via-[#151317] to-[#100d10] p-6 sm:p-8">
+          <section className="relative overflow-hidden rounded-2xl border border-[#30282e] bg-gradient-to-br from-[#23141a] via-[#151317] to-[#100d10] p-6 sm:p-8">
             <div className="max-w-2xl">
               <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-[#d9b98c]">
                 TA BRIDALS · WEDDING MUSIC CURATION
@@ -481,20 +770,11 @@ export function ClientSongPortalExperience({
                 {session.partnerName ? ` & ${session.partnerName}` : ""}
               </h2>
               <p className="mt-2 text-xs leading-relaxed text-[#b8adb2]">
-                Discover curated soundtracks for every celebration, add your favorite YouTube or
-                custom tracks, and organize your wedding playlist event by event.
+                Explore the complete TA Bridals soundtrack library, preview tracks, and select songs
+                for each wedding ceremony, your DVD, and edited wedding films.
               </p>
 
               <div className="mt-5 flex flex-wrap items-center gap-3">
-                <div className="relative min-w-[220px] flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#82767d]" />
-                  <Input
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search songs, artists, or wedding events..."
-                    className="border-[#30282e] bg-[#0b0a0c] pl-9 text-xs text-[#f7f0ee]"
-                  />
-                </div>
                 <Button
                   type="button"
                   variant="outline"
@@ -518,26 +798,29 @@ export function ClientSongPortalExperience({
             <Sparkles className="pointer-events-none absolute bottom-6 right-6 hidden size-8 text-[#d9b98c]/50 sm:block" />
           </section>
 
-          {/* Search Results when typing on Home */}
-          {searchQuery.trim() ? (
+          {renderFilterBar()}
+
+          {searchQuery.trim() ||
+          activeCategory !== "all" ||
+          languageFilter !== "all" ||
+          moodFilter !== "all" ? (
             <section className="space-y-3">
               <h3 className="font-serif text-xl text-[#f7f0ee]">
-                Search Results ({searchedSongs.length})
+                Matching Songs ({filteredSongs.length})
               </h3>
-              {searchedSongs.length === 0 ? (
+              {filteredSongs.length === 0 ? (
                 <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
-                  No matching songs found in your assigned libraries. Try adding it via &quot;Add
-                  Your Own Song&quot;.
+                  No matching songs found. Try clearing filters or add a song via &quot;Add Your Own
+                  Song&quot;.
                 </div>
               ) : (
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {searchedSongs.map(renderSongCard)}
+                  {filteredSongs.map(renderSongCard)}
                 </div>
               )}
             </section>
           ) : (
             <>
-              {/* Quick Event Categories */}
               <section className="space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
@@ -577,14 +860,13 @@ export function ClientSongPortalExperience({
                 </div>
               </section>
 
-              {/* Top / Recently Added Songs */}
               <section className="space-y-3">
                 <div>
                   <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
                     Curated For Your Wedding
                   </p>
                   <h3 className="font-serif text-xl text-[#f7f0ee]">
-                    Top &amp; Recently Added Songs
+                    Complete Song Library ({libraryFilteredSongs.length})
                   </h3>
                 </div>
 
@@ -594,12 +876,12 @@ export function ClientSongPortalExperience({
                   </div>
                 ) : topSongs.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
-                    No songs have been added to your assigned library yet. You can add your own
-                    favorites from YouTube or manually!
+                    No songs have been added to the library yet. You can add your own favorites from
+                    YouTube or manually!
                   </div>
                 ) : (
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                    {topSongs.map(renderSongCard)}
+                    {libraryFilteredSongs.map(renderSongCard)}
                   </div>
                 )}
               </section>
@@ -641,54 +923,10 @@ export function ClientSongPortalExperience({
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#30282e] bg-[#151317] p-4">
-            <div className="relative min-w-[220px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#82767d]" />
-              <Input
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search within categories..."
-                className="border-[#30282e] bg-[#0b0a0c] pl-9 text-xs text-[#f7f0ee]"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveCategory("all")}
-              className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
-                activeCategory === "all"
-                  ? "bg-[#c56c7d] text-[#0b0a0c]"
-                  : "border border-[#30282e] bg-[#151317] text-[#b8adb2] hover:text-[#f7f0ee]"
-              }`}
-            >
-              All Events
-            </button>
-            {WEDDING_EVENT_GROUPS.map((grp) => {
-              const count = categoryCounts.get(grp) ?? 0;
-              if (count === 0) return null;
-              return (
-                <button
-                  key={grp}
-                  type="button"
-                  onClick={() => setActiveCategory(grp)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
-                    activeCategory === grp
-                      ? "bg-[#c56c7d] text-[#0b0a0c]"
-                      : "border border-[#30282e] bg-[#151317] text-[#b8adb2] hover:text-[#f7f0ee]"
-                  }`}
-                >
-                  {grp} ({count})
-                </button>
-              );
-            })}
-          </div>
+          {renderFilterBar()}
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {searchedSongs
-              .filter((s) => activeCategory === "all" || s.eventGroup === activeCategory)
-              .map(renderSongCard)}
+            {filteredSongs.map(renderSongCard)}
           </div>
         </div>
       )}
@@ -789,7 +1027,7 @@ export function ClientSongPortalExperience({
                   />
                 </div>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[#b8adb2]">
                     Language (Optional)
@@ -797,7 +1035,7 @@ export function ClientSongPortalExperience({
                   <Input
                     value={ytLanguage}
                     onChange={(e) => setYtLanguage(e.target.value)}
-                    placeholder="e.g. Hindi / Punjabi / English"
+                    placeholder="e.g. Hindi / Punjabi"
                     className="border-[#30282e] bg-[#0b0a0c] text-xs text-[#f7f0ee]"
                   />
                 </div>
@@ -814,6 +1052,23 @@ export function ClientSongPortalExperience({
                     {WEDDING_EVENT_GROUPS.map((g) => (
                       <option key={g} value={g}>
                         {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[#b8adb2]">
+                    Purpose *
+                  </label>
+                  <select
+                    aria-label="YouTube Song Purpose"
+                    value={ytPurpose}
+                    onChange={(e) => setYtPurpose(e.target.value as SelectionPurpose)}
+                    className="h-9 w-full rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#d9b98c]"
+                  >
+                    {SELECTION_PURPOSES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
                       </option>
                     ))}
                   </select>
@@ -890,7 +1145,7 @@ export function ClientSongPortalExperience({
                   />
                 </div>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[#b8adb2]">
                     Wedding Event / Category *
@@ -904,6 +1159,23 @@ export function ClientSongPortalExperience({
                     {WEDDING_EVENT_GROUPS.map((g) => (
                       <option key={g} value={g}>
                         {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-[#b8adb2]">
+                    Purpose *
+                  </label>
+                  <select
+                    aria-label="Manual Song Purpose"
+                    value={manPurpose}
+                    onChange={(e) => setManPurpose(e.target.value as SelectionPurpose)}
+                    className="h-9 w-full rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#d9b98c]"
+                  >
+                    {SELECTION_PURPOSES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
                       </option>
                     ))}
                   </select>
@@ -967,66 +1239,174 @@ export function ClientSongPortalExperience({
             </Button>
           </div>
 
-          {groupedSelections.length === 0 ? (
+          {/* Purpose Filter Chips */}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSelectedPurposeFilter("all")}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                selectedPurposeFilter === "all"
+                  ? "bg-[#c56c7d] text-[#0b0a0c]"
+                  : "border border-[#30282e] bg-[#151317] text-[#b8adb2] hover:text-[#f7f0ee]"
+              }`}
+            >
+              All Selections ({totalSelectedCount})
+            </button>
+            {SELECTION_PURPOSES.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setSelectedPurposeFilter(p)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  selectedPurposeFilter === p
+                    ? "bg-[#c56c7d] text-[#0b0a0c]"
+                    : "border border-[#30282e] bg-[#151317] text-[#b8adb2] hover:text-[#f7f0ee]"
+                }`}
+              >
+                <Film className="size-3" />
+                {p}
+              </button>
+            ))}
+          </div>
+
+          {groupedByPurpose.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[#30282e] bg-[#151317] p-10 text-center">
               <Music2 className="mx-auto size-8 text-[#82767d]" />
               <p className="mt-3 text-sm font-medium text-[#f7f0ee]">
                 You haven&apos;t selected any songs yet.
               </p>
               <p className="mt-1 text-xs text-[#82767d]">
-                Browse categories or add your own songs from YouTube to build your event-wise
-                playlist.
+                Browse categories or add your own songs from YouTube to build your playlist for
+                wedding events, DVD, and edited videos.
               </p>
             </div>
           ) : (
             <div className="space-y-4">
-              {groupedSelections.map(([eventName, group]) => (
+              {groupedByPurpose.map(([purposeName, group]) => (
                 <section
-                  key={eventName}
+                  key={purposeName}
                   className="overflow-hidden rounded-2xl border border-[#30282e] bg-[#151317]"
                 >
-                  <div className="border-b border-[#30282e] bg-[#100d10] px-5 py-3 flex items-center justify-between">
+                  <div className="flex items-center justify-between border-b border-[#30282e] bg-[#100d10] px-5 py-3">
                     <h4 className="text-xs font-semibold uppercase tracking-[0.18em] text-[#d9b98c]">
-                      {eventName}
+                      {purposeName}
                     </h4>
                     <span className="text-[11px] text-[#82767d]">
-                      {group.librarySongs.length + group.customSongs.length} song(s)
+                      {group.items.length + group.customSongs.length} song(s)
                     </span>
                   </div>
                   <div className="divide-y divide-[#242026]">
-                    {group.librarySongs.map((s) => (
-                      <div
-                        key={s.id}
-                        className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs"
-                      >
-                        <div>
-                          <p className="font-medium text-[#f7f0ee]">{s.title}</p>
-                          <p className="text-[#b8adb2]">
-                            {s.artist || "Studio Library"} · {s.eventGroup}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {s.youtubeUrl && (
-                            <a
-                              href={s.youtubeUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-lg border border-[#30282e] bg-[#1b181d] px-2.5 py-1 text-[11px] text-[#e7a0ad]"
+                    {group.items.map(({ selection, song }) => {
+                      const title = song?.title || "Selected Track";
+                      const artist = song?.artist || "Studio Library";
+                      return (
+                        <div
+                          key={`${selection.songId}-${selection.eventGroup}-${selection.purpose}`}
+                          className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            {song?.thumbnailUrl ? (
+                              <img
+                                src={song.thumbnailUrl}
+                                alt={title}
+                                className="size-10 shrink-0 rounded-lg object-cover"
+                              />
+                            ) : (
+                              <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#1b181d] text-[#e7a0ad]">
+                                <Music2 className="size-4" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate font-medium text-[#f7f0ee]">{title}</p>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[#b8adb2]">
+                                <span className="truncate">{artist}</span>
+                                <span className="rounded-full border border-[#30282e] bg-[#100d10] px-2 py-0.5 text-[10px] text-[#d9b98c]">
+                                  {selection.eventGroup}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {onUpdateSelection && (
+                              <>
+                                <select
+                                  aria-label={`Change event for ${title}`}
+                                  value={selection.eventGroup}
+                                  onChange={(e) =>
+                                    onUpdateSelection(
+                                      {
+                                        songId: selection.songId,
+                                        eventGroup: selection.eventGroup,
+                                        purpose: selection.purpose,
+                                      },
+                                      e.target.value as WeddingEventGroup,
+                                      selection.purpose,
+                                    )
+                                  }
+                                  className="h-7 rounded-md border border-[#30282e] bg-[#0b0a0c] px-2 text-[11px] text-[#f7f0ee]"
+                                >
+                                  {WEDDING_EVENT_GROUPS.map((g) => (
+                                    <option key={g} value={g}>
+                                      {g}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  aria-label={`Change purpose for ${title}`}
+                                  value={selection.purpose}
+                                  onChange={(e) =>
+                                    onUpdateSelection(
+                                      {
+                                        songId: selection.songId,
+                                        eventGroup: selection.eventGroup,
+                                        purpose: selection.purpose,
+                                      },
+                                      selection.eventGroup,
+                                      e.target.value as SelectionPurpose,
+                                    )
+                                  }
+                                  className="h-7 rounded-md border border-[#30282e] bg-[#0b0a0c] px-2 text-[11px] text-[#d9b98c]"
+                                >
+                                  {SELECTION_PURPOSES.map((p) => (
+                                    <option key={p} value={p}>
+                                      {p}
+                                    </option>
+                                  ))}
+                                </select>
+                              </>
+                            )}
+                            {song?.youtubeUrl && (
+                              <a
+                                href={song.youtubeUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#30282e] bg-[#1b181d] px-2.5 py-1 text-[11px] text-[#e7a0ad]"
+                              >
+                                <ExternalLink className="size-3" /> Link
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (onRemoveSelection) {
+                                  onRemoveSelection(
+                                    selection.songId,
+                                    selection.eventGroup,
+                                    selection.purpose,
+                                  );
+                                } else {
+                                  onToggleSongSelect(selection.songId);
+                                }
+                              }}
+                              className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
+                              aria-label={`Remove ${title}`}
                             >
-                              <ExternalLink className="size-3" /> Link
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onToggleSongSelect(s.id)}
-                            className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
-                            aria-label={`Remove ${s.title}`}
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                     {group.customSongs.map((req) => (
                       <div
                         key={req.id}
@@ -1036,7 +1416,7 @@ export function ClientSongPortalExperience({
                           <div className="flex items-center gap-2">
                             <p className="font-medium text-[#f7f0ee]">{req.songTitle}</p>
                             <span className="rounded-full border border-[#c56c7d]/40 bg-[#762d40]/40 px-2 py-0.5 text-[10px] text-[#e7a0ad]">
-                              Client Added
+                              Client Added · {req.eventGroup}
                             </span>
                           </div>
                           {req.artistOrDetails && (
@@ -1073,6 +1453,76 @@ export function ClientSongPortalExperience({
               placeholder="e.g. Soft acoustic for dinner, high energy for Sangeet..."
               className="border-[#30282e] bg-[#0b0a0c] text-xs text-[#f7f0ee]"
             />
+          </div>
+        </div>
+      )}
+
+      {/* Persistent Smooth Audio Mini-Player */}
+      {playingSong && (
+        <div
+          role="region"
+          aria-label="Audio Player"
+          className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-2rem)] max-w-3xl -translate-x-1/2 rounded-2xl border border-[#c56c7d]/40 bg-[#151317]/95 px-4 py-3 shadow-2xl backdrop-blur-xl"
+        >
+          <div className="flex items-center gap-3">
+            {playingSong.thumbnailUrl ? (
+              <img
+                src={playingSong.thumbnailUrl}
+                alt={playingSong.title}
+                className="size-11 shrink-0 rounded-xl object-cover"
+              />
+            ) : (
+              <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-[#762d40]/50 text-[#e7a0ad]">
+                <Disc3 className={`size-5 ${isAudioPlaying ? "animate-spin" : ""}`} />
+              </div>
+            )}
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-[#f7f0ee]">
+                    {playingSong.title}
+                  </p>
+                  <p className="truncate text-[11px] text-[#b8adb2]">
+                    {playingSong.artist} · {playingSong.eventGroup}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 text-[11px] text-[#82767d]">
+                  <span>{formatSeconds(audioCurrentTime)}</span>
+                  <span>/</span>
+                  <span>{formatSeconds(audioDuration || playingSong.durationSeconds)}</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                aria-label="Audio progress"
+                min={0}
+                max={Math.max(1, audioDuration || playingSong.durationSeconds || 1)}
+                value={audioCurrentTime}
+                onChange={(e) => onSeekAudio?.(Number(e.target.value))}
+                className="mt-1.5 h-1.5 w-full cursor-pointer accent-[#c56c7d]"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onTogglePlay(playingSong)}
+              aria-label={isAudioPlaying ? "Pause audio" : "Play audio"}
+              className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#c56c7d] text-[#0b0a0c] hover:bg-[#e7a0ad]"
+            >
+              {isAudioPlaying ? <Pause className="size-4" /> : <Play className="ml-0.5 size-4" />}
+            </button>
+
+            {onCloseAudioPlayer && (
+              <button
+                type="button"
+                onClick={onCloseAudioPlayer}
+                aria-label="Close audio player"
+                className="rounded-lg p-1.5 text-[#82767d] hover:bg-[#1b181d] hover:text-[#f7f0ee]"
+              >
+                <X className="size-4" />
+              </button>
+            )}
           </div>
         </div>
       )}

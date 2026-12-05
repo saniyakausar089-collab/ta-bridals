@@ -20,26 +20,32 @@ describe("YouTube Music Library Integration", () => {
   describe("1. 16 Exact Wedding Categories Harmonization", () => {
     it("should have all 16 exact categories specified by the studio", () => {
       const expectedCategories: WeddingEventGroup[] = [
+        "Haldi",
+        "Nikah",
+        "Ruksati",
+        "Reception",
+        "Pre-wedding",
+        "Wedding Highlights",
+        "Cinematic Videos",
         "Bride Entry",
         "Groom Entry",
         "Couple Entry",
-        "Haldi",
         "Mehendi",
         "Sangeet",
         "Wedding Ceremony",
         "Varmala/Jaimala",
         "Pheras",
-        "Reception",
         "First Dance",
         "Couple Portraits",
         "Family Moments",
         "Emotional/Romantic Moments",
         "Grand Finale",
+        "Other wedding events",
         "Custom Event",
       ];
 
       expect(WEDDING_EVENT_GROUPS).toEqual(expectedCategories);
-      expect(WEDDING_EVENT_GROUPS.length).toBe(16);
+      expect(WEDDING_EVENT_GROUPS.length).toBe(22);
     });
   });
 

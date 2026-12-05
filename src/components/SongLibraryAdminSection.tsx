@@ -63,6 +63,8 @@ import {
   type ClientApprovalStatus,
   type SongItem,
   type WeddingEventGroup,
+  type SelectionPurpose,
+  type ClientSongSelectionItem,
   type ClientCustomSongRequest,
 } from "@/types/songLibrary";
 
@@ -103,6 +105,9 @@ export function SongLibraryAdminSection() {
   const [songTitle, setSongTitle] = useState<string>("");
   const [songArtist, setSongArtist] = useState<string>("");
   const [songEventGroup, setSongEventGroup] = useState<WeddingEventGroup>("Haldi");
+  const [songLanguage, setSongLanguage] = useState<string>("");
+  const [songMood, setSongMood] = useState<string>("");
+  const [songThumbnailUrl, setSongThumbnailUrl] = useState<string>("");
   const [songAudioRef, setSongAudioRef] = useState<string>("");
   const [songYoutubeUrl, setSongYoutubeUrl] = useState<string>("");
   const [songFile, setSongFile] = useState<File | null>(null);
@@ -143,6 +148,7 @@ export function SongLibraryAdminSection() {
   const [inspectingClient, setInspectingClient] = useState<ClientProfile | null>(null);
   const [inspectingSelections, setInspectingSelections] = useState<{
     selectedSongs: SongItem[];
+    selections?: Array<ClientSongSelectionItem & { song: SongItem }>;
     customRequests: ClientCustomSongRequest[];
     notes?: string | undefined;
   } | null>(null);
@@ -565,15 +571,19 @@ export function SongLibraryAdminSection() {
       const rawYtUrl = songYoutubeUrl.trim();
       const extractedVideoId = rawYtUrl ? extractYouTubeVideoId(rawYtUrl) : null;
       const ytVideoId = extractedVideoId || undefined;
-      const ytThumbnail = extractedVideoId
-        ? `https://img.youtube.com/vi/${extractedVideoId}/hqdefault.jpg`
-        : undefined;
+      const ytThumbnail =
+        songThumbnailUrl.trim() ||
+        (extractedVideoId
+          ? `https://img.youtube.com/vi/${extractedVideoId}/hqdefault.jpg`
+          : undefined);
 
       if (editingSongId) {
         const res = await updateSong(editingSongId, {
           title: songTitle,
           artist: songArtist,
           eventGroup: songEventGroup,
+          language: songLanguage,
+          mood: songMood,
           ...(finalAudioPath ? { audioFileName: finalAudioPath } : {}),
           ...(rawYtUrl ? { youtubeUrl: rawYtUrl } : {}),
           ...(ytVideoId ? { youtubeVideoId: ytVideoId } : {}),
@@ -591,6 +601,8 @@ export function SongLibraryAdminSection() {
           title: songTitle,
           artist: songArtist,
           eventGroup: songEventGroup,
+          language: songLanguage || undefined,
+          mood: songMood || undefined,
           ...(finalAudioPath ? { audioFileName: finalAudioPath } : {}),
           ...(rawYtUrl ? { youtubeUrl: rawYtUrl } : {}),
           ...(ytVideoId ? { youtubeVideoId: ytVideoId } : {}),
@@ -606,6 +618,9 @@ export function SongLibraryAdminSection() {
 
       setSongTitle("");
       setSongArtist("");
+      setSongLanguage("");
+      setSongMood("");
+      setSongThumbnailUrl("");
       setSongAudioRef("");
       setSongYoutubeUrl("");
       setSongFile(null);
@@ -626,6 +641,9 @@ export function SongLibraryAdminSection() {
     setSongTitle(song.title);
     setSongArtist(song.artist);
     setSongEventGroup(song.eventGroup);
+    setSongLanguage(song.language || "");
+    setSongMood(song.mood || "");
+    setSongThumbnailUrl(song.thumbnailUrl || "");
     setSongAudioRef(song.audioFileName || "");
     setSongYoutubeUrl(
       song.youtubeUrl ||
@@ -1559,6 +1577,39 @@ export function SongLibraryAdminSection() {
                       </select>
                     </div>
                     <div>
+                      <label className="block text-[11px] font-medium text-[#b8adb2]">
+                        Language (Optional)
+                      </label>
+                      <Input
+                        placeholder="e.g. Hindi, Punjabi, Urdu, English"
+                        value={songLanguage}
+                        onChange={(e) => setSongLanguage(e.target.value)}
+                        className="mt-1 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#b8adb2]">
+                        Mood (Optional)
+                      </label>
+                      <Input
+                        placeholder="e.g. Romantic, Upbeat, Soulful"
+                        value={songMood}
+                        onChange={(e) => setSongMood(e.target.value)}
+                        className="mt-1 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-[#b8adb2]">
+                        Album Artwork URL (Optional)
+                      </label>
+                      <Input
+                        placeholder="https://... (auto-filled for YouTube)"
+                        value={songThumbnailUrl}
+                        onChange={(e) => setSongThumbnailUrl(e.target.value)}
+                        className="mt-1 text-xs"
+                      />
+                    </div>
+                    <div>
                       <label className="block text-[11px] font-medium text-[#b8adb2] flex items-center gap-1">
                         <Youtube className="size-3 text-red-600" />
                         YouTube URL / Video ID
@@ -2079,25 +2130,42 @@ export function SongLibraryAdminSection() {
                       </span>
                     </h4>
 
-                    {!inspectingSelections?.selectedSongs ||
-                    inspectingSelections.selectedSongs.length === 0 ? (
+                    {(!inspectingSelections?.selections ||
+                      inspectingSelections.selections.length === 0) &&
+                    (!inspectingSelections?.selectedSongs ||
+                      inspectingSelections.selectedSongs.length === 0) ? (
                       <div className="rounded-xl border border-dashed border-[#30282e] p-6 text-center text-xs text-stone-500">
                         The client has not picked any catalog tracks yet.
                       </div>
                     ) : (
                       <div className="rounded-xl border border-[#30282e] overflow-hidden divide-y divide-[#30282e] bg-[#151317]">
-                        {inspectingSelections.selectedSongs.map((song) => (
+                        {(inspectingSelections.selections &&
+                        inspectingSelections.selections.length > 0
+                          ? inspectingSelections.selections
+                          : inspectingSelections.selectedSongs.map((song) => ({
+                              id: song.id,
+                              songId: song.id,
+                              eventGroup: song.eventGroup,
+                              purpose: "Wedding Event" as SelectionPurpose,
+                              song,
+                            }))
+                        ).map((item) => {
+                          const song = item.song;
+                          return (
                           <div
-                            key={song.id}
+                            key={`${item.songId}-${item.eventGroup}-${item.purpose}`}
                             className="p-3 flex items-center justify-between gap-3 hover:bg-[#1b181d] transition-colors"
                           >
                             <div className="min-w-0">
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span className="font-semibold text-xs text-[#f7f0ee] truncate">
                                   {song.title}
                                 </span>
                                 <span className="rounded-full bg-[#1b181d] px-2 py-0.5 text-[10px] text-[#b8adb2]">
-                                  {song.eventGroup}
+                                  {item.eventGroup}
+                                </span>
+                                <span className="rounded-full border border-[#c56c7d]/40 bg-[#762d40]/30 px-2 py-0.5 text-[10px] text-[#e7a0ad]">
+                                  {item.purpose}
                                 </span>
                               </div>
                               <p className="text-[11px] text-stone-500 mt-0.5">
@@ -2123,7 +2191,8 @@ export function SongLibraryAdminSection() {
                               </span>
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

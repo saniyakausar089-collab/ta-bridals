@@ -14,6 +14,8 @@ export interface TeamClientSongSelectionItem {
   isCustomRequest: boolean;
   notes: string | null;
   updatedAt: string | null;
+  purpose: string;
+  thumbnailUrl: string | null;
 }
 
 /**
@@ -44,6 +46,8 @@ export async function fetchTeamClientSongSelections(): Promise<{
             isCustomRequest: Boolean(row.is_custom_request),
             notes: row.notes || null,
             updatedAt: row.updated_at || null,
+            purpose: row.purpose || "Wedding Event",
+            thumbnailUrl: row.thumbnail_url || null,
           })),
         };
       }
@@ -95,6 +99,8 @@ export async function fetchTeamClientSongSelections(): Promise<{
               isCustomRequest: false,
               notes: entry?.notes || null,
               updatedAt: null,
+              purpose: s.purpose || "Wedding Event",
+              thumbnailUrl: song.thumbnailUrl || null,
             });
           }
         }
@@ -118,6 +124,8 @@ export async function fetchTeamClientSongSelections(): Promise<{
               isCustomRequest: true,
               notes: req.notes || null,
               updatedAt: req.createdAt || null,
+              purpose: req.purpose || "Wedding Event",
+              thumbnailUrl: null,
             });
           }
         }
