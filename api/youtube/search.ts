@@ -1,4 +1,4 @@
-import { searchYouTubeServer } from "../src/lib/youtubeService.server";
+import { searchYouTubeServer } from "../../src/lib/youtubeService.server";
 
 export const config = {
   runtime: "nodejs",
@@ -14,7 +14,11 @@ export default async function handler(req: any, res: any) {
   const limitRaw = Array.isArray(req.query?.limit) ? req.query.limit[0] : req.query?.limit || "12";
   const limit = parseInt(String(limitRaw), 10) || 12;
 
-  const searchRes = await searchYouTubeServer(String(queryParam), limit, process.env.YOUTUBE_API_KEY);
+  const searchRes = await searchYouTubeServer(
+    String(queryParam),
+    limit,
+    process.env["YOUTUBE_API_KEY"],
+  );
 
   res.setHeader(
     "Cache-Control",
