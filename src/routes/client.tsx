@@ -198,10 +198,17 @@ function ClientRouteComponent() {
       if (!targetEmail) {
         const digits = sanitizeMobileInput(raw);
         if (digits.length === 10) {
-          const { data } = await (supabase as any).rpc("resolve_auth_email_by_phone", {
+          const { data: clientData } = await (supabase as any).rpc("get_client_auth_email", {
             p_phone: digits,
           });
-          if (data) targetEmail = String(data).toLowerCase();
+          if (clientData) {
+            targetEmail = String(clientData).trim().toLowerCase();
+          } else {
+            const { data } = await (supabase as any).rpc("resolve_auth_email_by_phone", {
+              p_phone: digits,
+            });
+            if (data) targetEmail = String(data).trim().toLowerCase();
+          }
         }
       }
       if (!targetEmail) {

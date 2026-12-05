@@ -692,29 +692,34 @@ export async function clientLogin(
 
     let candidateEmail: string | null = null;
     if (isEmailInput) {
-      candidateEmail = raw;
+      candidateEmail = raw.trim().toLowerCase();
     } else {
-      // Resolve registered auth email from 10-digit mobile number using RPC
+      // Resolve registered client auth email from 10-digit mobile number (client-first RPC)
       try {
-        const { data: resolvedEmail } = await (supabase as any).rpc("resolve_auth_email_by_phone", {
+        const { data: clientEmail } = await (supabase as any).rpc("get_client_auth_email", {
           p_phone: phoneDigits,
         });
-        if (resolvedEmail) {
-          candidateEmail = resolvedEmail;
+        const cleanedClientEmail = typeof clientEmail === "string" ? clientEmail.trim() : "";
+        if (cleanedClientEmail) {
+          candidateEmail = cleanedClientEmail.toLowerCase();
         } else {
-          const { data: legacyEmail } = await (supabase as any).rpc("get_client_auth_email", {
-            p_phone: phoneDigits,
-          });
-          if (legacyEmail) candidateEmail = legacyEmail;
+          const { data: resolvedEmail } = await (supabase as any).rpc(
+            "resolve_auth_email_by_phone",
+            { p_phone: phoneDigits },
+          );
+          const cleanedResolved = typeof resolvedEmail === "string" ? resolvedEmail.trim() : "";
+          if (cleanedResolved) {
+            candidateEmail = cleanedResolved.toLowerCase();
+          }
         }
       } catch {
-        // Fallback
+        // Fallback to native phone login below
       }
     }
 
     if (candidateEmail) {
       const res = await supabase.auth.signInWithPassword({
-        email: candidateEmail.toLowerCase(),
+        email: candidateEmail,
         password,
       });
       if (!res.error && res.data?.user) {
@@ -723,8 +728,20 @@ export async function clientLogin(
       } else {
         authError = res.error;
       }
-    } else {
-      authError = { message: "Invalid mobile number or password." };
+    }
+
+    // Fallback to native Supabase phone+password login if email lookup returned null
+    if (!authUser && !isEmailInput && !candidateEmail) {
+      const phoneRes = await supabase.auth.signInWithPassword({
+        phone: `+91${phoneDigits}`,
+        password,
+      });
+      if (!phoneRes.error && phoneRes.data?.user) {
+        authUser = phoneRes.data.user;
+        authError = null;
+      } else if (!authError) {
+        authError = phoneRes.error || { message: "Invalid mobile number or password." };
+      }
     }
 
     if (authError || !authUser) {
