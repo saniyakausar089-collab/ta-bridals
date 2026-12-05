@@ -113,7 +113,7 @@ describe("ClientSongPortalExperience", () => {
     fireEvent.change(screen.getByPlaceholderText("e.g. Din Shagna Da"), {
       target: { value: "Test Song" },
     });
-    fireEvent.click(screen.getAllByRole("button", { name: /Add Song from YouTube/i })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: /Add Song from YouTube/i })[0]);
     expect(
       screen.getByText(/Please enter a valid YouTube video or YouTube Music URL/i),
     ).toBeInTheDocument();
@@ -122,13 +122,13 @@ describe("ClientSongPortalExperience", () => {
     fireEvent.change(screen.getByPlaceholderText("https://www.youtube.com/watch?v=..."), {
       target: { value: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" },
     });
-    fireEvent.click(screen.getAllByRole("button", { name: /Add Song from YouTube/i })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: /Add Song from YouTube/i })[0]);
     await waitFor(() => {
       expect(onAddCustomSong).toHaveBeenCalledTimes(1);
     });
 
     // Switch to Manual entry (no YouTube link required)
-    fireEvent.click(screen.getByRole("button", { name: /Add Song Details Manually/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Manual Details/i }));
     fireEvent.change(screen.getByPlaceholderText("e.g. Kudmayi"), {
       target: { value: "Kudmayi" },
     });

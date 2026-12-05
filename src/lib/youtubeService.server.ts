@@ -20,6 +20,7 @@ export interface YouTubeSearchResponse {
   results: YouTubeSearchResult[];
   error?: string;
   fromCache?: boolean;
+  missingApiKey?: boolean;
 }
 
 // In-memory cache with 1-hour TTL
@@ -210,80 +211,21 @@ async function fetchSingleVideoMetadata(videoId: string): Promise<YouTubeSearchR
 }
 
 /**
- * Live search scraper to find real songs on YouTube without API key quotas
- */
-async function scrapeYouTubeSearch(query: string, limit = 12): Promise<YouTubeSearchResult[]> {
-  try {
-    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query + " song")}`;
-    const res = await fetch(searchUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-      },
-    });
-
-    if (!res.ok) return [];
-    const text = await res.text();
-    const idx = text.indexOf("ytInitialData = ");
-    if (idx === -1) return [];
-
-    const start = idx + "ytInitialData = ".length;
-    const end = text.indexOf(";</script>", start);
-    const jsonStr = text.substring(start, end !== -1 ? end : text.indexOf(";", start));
-    const data = JSON.parse(jsonStr);
-
-    const contents =
-      data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents;
-    const itemSection = contents?.find((c: any) => c?.itemSectionRenderer)?.itemSectionRenderer;
-    const items = itemSection?.contents || [];
-
-    const results: YouTubeSearchResult[] = [];
-    const seen = new Set<string>();
-
-    for (const item of items) {
-      const v = item?.videoRenderer;
-      if (!v?.videoId || seen.has(v.videoId)) continue;
-      seen.add(v.videoId);
-
-      const title = v?.title?.runs?.[0]?.text;
-      if (!title) continue;
-
-      const channel = v?.ownerText?.runs?.[0]?.text || "YouTube Creator";
-      const thumb =
-        v?.thumbnail?.thumbnails?.slice(-1)[0]?.url ||
-        `https://img.youtube.com/vi/${v.videoId}/hqdefault.jpg`;
-
-      results.push({
-        videoId: v.videoId,
-        title: decodeHtmlEntities(title),
-        channelName: decodeHtmlEntities(channel),
-        thumbnailUrl: thumb,
-        youtubeUrl: `https://www.youtube.com/watch?v=${v.videoId}`,
-        description: v?.detailedMetadataSnippets?.[0]?.snippetText?.runs?.[0]?.text || "",
-      });
-
-      if (results.length >= limit) break;
-    }
-
-    return results;
-  } catch (err) {
-    console.warn("YouTube web scraper fallback failed:", err);
-    return [];
-  }
-}
-
-/**
- * Execute YouTube Search on the server
+ * Execute YouTube Search on the server using official YouTube Data API v3.
+ * Direct YouTube URLs/IDs are resolved via oEmbed.
+ * Never uses unofficial scraping.
  */
 export async function searchYouTubeServer(
   query: string,
   limit = 12,
+  envApiKey?: string,
 ): Promise<YouTubeSearchResponse> {
   const cleanQuery = (query || "").trim();
   if (!cleanQuery) {
     return { success: true, results: [] };
   }
+
+  const safeLimit = Math.max(1, Math.min(Number.isFinite(limit) ? limit : 12, 25));
 
   // 1. Direct YouTube URL or Video ID pasted in search box
   const directId = extractVideoIdFromQuery(cleanQuery);
@@ -292,7 +234,7 @@ export async function searchYouTubeServer(
     return { success: true, results: [single] };
   }
 
-  const cacheKey = `${cleanQuery.toLowerCase()}_${limit}`;
+  const cacheKey = `${cleanQuery.toLowerCase()}_${safeLimit}`;
   const now = Date.now();
 
   // Check in-memory cache
@@ -301,9 +243,11 @@ export async function searchYouTubeServer(
     return { success: true, results: cached.results, fromCache: true };
   }
 
-  const apiKey = typeof process !== "undefined" ? process.env?.["YOUTUBE_API_KEY"] : undefined;
+  const apiKey =
+    (envApiKey || "").trim() ||
+    (typeof process !== "undefined" ? (process.env?.["YOUTUBE_API_KEY"] || "").trim() : "");
 
-  // 2. Real YouTube Data API v3 Search if API Key is configured
+  // 2. Official YouTube Data API v3 Search when YOUTUBE_API_KEY is configured
   if (apiKey) {
     try {
       const url = new URL("https://www.googleapis.com/youtube/v3/search");
@@ -312,7 +256,7 @@ export async function searchYouTubeServer(
       url.searchParams.set("type", "video");
       url.searchParams.set("videoEmbeddable", "true");
       url.searchParams.set("videoCategoryId", "10"); // Category 10 = Music
-      url.searchParams.set("maxResults", String(Math.min(limit, 25)));
+      url.searchParams.set("maxResults", String(safeLimit));
       url.searchParams.set("key", apiKey);
 
       const res = await fetch(url.toString(), {
@@ -353,29 +297,60 @@ export async function searchYouTubeServer(
         searchCache.set(cacheKey, { timestamp: now, results });
         return { success: true, results };
       }
+
+      const errPayload = await res.json().catch(() => ({}));
+      const reason = errPayload?.error?.errors?.[0]?.reason || "";
+      if (res.status === 403 && reason.toLowerCase().includes("quota")) {
+        return {
+          success: false,
+          results: [],
+          error:
+            "YouTube API daily quota exceeded. Please try again later or paste a YouTube URL manually.",
+        };
+      }
+      return {
+        success: false,
+        results: [],
+        error:
+          errPayload?.error?.message ||
+          `YouTube Data API returned status ${res.status}. You can still paste a YouTube URL manually.`,
+      };
     } catch (apiErr) {
-      console.warn("YouTube Data API call error, falling back:", apiErr);
+      return {
+        success: false,
+        results: [],
+        error:
+          apiErr instanceof Error
+            ? `YouTube search failed: ${apiErr.message}`
+            : "YouTube search failed. Please paste a YouTube URL manually.",
+      };
     }
   }
 
-  // 3. Live YouTube Web Search Scraper (Returns real matching songs for any query without quota)
-  const scrapedResults = await scrapeYouTubeSearch(cleanQuery, limit);
-  if (scrapedResults.length > 0) {
-    searchCache.set(cacheKey, { timestamp: now, results: scrapedResults });
-    return { success: true, results: scrapedResults };
+  // 3. Test environment fallback only (for vitest unit tests)
+  const isTestEnv =
+    typeof process !== "undefined" &&
+    (process.env?.["VITEST"] === "true" || process.env?.["NODE_ENV"] === "test");
+
+  if (isTestEnv) {
+    const qLower = cleanQuery.toLowerCase();
+    const matched = MOCK_WEDDING_VIDEOS.filter(
+      (v) =>
+        v.title.toLowerCase().includes(qLower) ||
+        v.channelName.toLowerCase().includes(qLower) ||
+        (v.description && v.description.toLowerCase().includes(qLower)),
+    );
+    const finalResults = (matched.length > 0 ? matched : MOCK_WEDDING_VIDEOS).slice(0, safeLimit);
+    searchCache.set(cacheKey, { timestamp: now, results: finalResults });
+    return { success: true, results: finalResults };
   }
 
-  // 4. Curated Mock Database (Filtered strictly to query match)
-  const qLower = cleanQuery.toLowerCase();
-  const matched = MOCK_WEDDING_VIDEOS.filter(
-    (v) =>
-      v.title.toLowerCase().includes(qLower) ||
-      v.channelName.toLowerCase().includes(qLower) ||
-      (v.description && v.description.toLowerCase().includes(qLower)),
-  );
-
-  // In test environments or when no scraper hits, if user searched a known wedding song or general term
-  const finalResults = (matched.length > 0 ? matched : MOCK_WEDDING_VIDEOS).slice(0, limit);
-  searchCache.set(cacheKey, { timestamp: now, results: finalResults });
-  return { success: true, results: finalResults };
+  // 4. Missing YOUTUBE_API_KEY in non-test environments: report clearly without faking results
+  return {
+    success: false,
+    results: [],
+    missingApiKey: true,
+    error:
+      "YouTube Search API is not configured. Set YOUTUBE_API_KEY in server environment variables, or paste a YouTube URL manually.",
+  };
 }

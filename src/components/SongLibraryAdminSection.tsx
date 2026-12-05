@@ -116,7 +116,7 @@ export function SongLibraryAdminSection() {
 
   // YouTube Music Search & Direct URL State
   const [isSearchingYouTube, setIsSearchingYouTube] = useState<boolean>(false);
-  const [ytActiveTab, setYtActiveTab] = useState<"search" | "direct">("direct");
+  const [ytActiveTab, setYtActiveTab] = useState<"search" | "direct">("search");
   const [directYtUrl, setDirectYtUrl] = useState<string>("");
   const [directYtTitle, setDirectYtTitle] = useState<string>("");
   const [directYtArtist, setDirectYtArtist] = useState<string>("");
@@ -1224,13 +1224,14 @@ export function SongLibraryAdminSection() {
                     size="sm"
                     onClick={() => {
                       setIsSearchingYouTube(!isSearchingYouTube);
+                      setYtActiveTab("search");
                       setIsAddingSong(false);
                       setEditingSongId(null);
                     }}
-                    className="h-8 bg-red-700 hover:bg-red-800 text-white text-xs px-3 rounded-lg flex items-center gap-1.5 shadow-2xs"
+                    className="h-9 bg-[#762d40] hover:bg-[#c56c7d] text-[#f7f0ee] hover:!text-[#0b0a0c] border border-[#c56c7d]/40 text-xs font-medium px-3.5 rounded-xl flex items-center gap-1.5 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_0_20px_rgba(197,108,125,0.3)]"
                   >
                     <Youtube className="size-3.5" />
-                    <span>{isSearchingYouTube ? "Close Search" : "Search YouTube"}</span>
+                    <span>{isSearchingYouTube ? "Close YouTube Search" : "YouTube Search"}</span>
                   </Button>
                   <Button
                     size="sm"
@@ -1253,28 +1254,29 @@ export function SongLibraryAdminSection() {
 
               {/* YouTube Music Search Interface */}
               {isSearchingYouTube && (
-                <div className="rounded-2xl border border-red-200/80 bg-linear-to-b from-red-50/40 to-white p-5 shadow-xs space-y-4">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-red-100 pb-3">
+                <div className="rounded-2xl border border-[#c56c7d]/35 bg-gradient-to-b from-[#1b1418] to-[#121014] p-5 shadow-[0_12px_36px_rgba(0,0,0,0.45)] space-y-4 transition-all duration-200">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#30282e] pb-3.5">
                     <div>
-                      <h4 className="text-xs font-semibold uppercase tracking-wider text-red-900 flex items-center gap-1.5">
-                        <Youtube className="size-4 text-red-600" />
-                        Search YouTube Music Catalog
+                      <h4 className="text-xs font-semibold uppercase tracking-[0.18em] text-[#d9b98c] flex items-center gap-1.5">
+                        <Youtube className="size-4 text-[#e7a0ad]" />
+                        YouTube Music Search &amp; Import
                       </h4>
-                      <p className="text-[11px] text-stone-500">
-                        Search official music videos, preview playback, pick wedding category, and
-                        add directly to{" "}
-                        <strong className="text-[#b8adb2]">{selectedLibraryForSongs.name}</strong>.
+                      <p className="mt-1 text-xs text-[#b8adb2]">
+                        Search YouTube by title, artist, or keywords, preview videos, and add
+                        directly to{" "}
+                        <strong className="text-[#f7f0ee]">{selectedLibraryForSongs.name}</strong>.
                       </p>
                     </div>
 
                     <div className="flex items-center gap-2">
                       <span className="text-xs text-[#b8adb2] font-medium whitespace-nowrap">
-                        Assign Category:
+                        Category:
                       </span>
                       <select
+                        aria-label="YouTube Assign Category"
                         value={ytSelectedCategory}
                         onChange={(e) => setYtSelectedCategory(e.target.value as WeddingEventGroup)}
-                        className="h-8 rounded-lg border border-[#30282e] bg-[#1b181d] text-[#f7f0ee] placeholder:text-[#82767d] focus:border-[#c56c7d] px-2 py-1 text-xs text-[#f7f0ee] font-medium focus:border-red-600 focus:outline-hidden"
+                        className="h-9 rounded-xl border border-[#30282e] bg-[#0b0a0c] px-3 py-1 text-xs text-[#f7f0ee] font-medium transition-colors hover:border-[#c56c7d]/60 focus:border-[#c56c7d] focus:outline-hidden"
                       >
                         {WEDDING_EVENT_GROUPS.map((event) => (
                           <option key={event} value={event}>
@@ -1285,29 +1287,29 @@ export function SongLibraryAdminSection() {
                     </div>
                   </div>
 
-                  {/* Mode switcher tabs: Direct URL vs Search Catalog */}
-                  <div className="flex items-center gap-2 border-b border-red-100 pb-2">
-                    <button
-                      type="button"
-                      onClick={() => setYtActiveTab("direct")}
-                      className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-colors ${
-                        ytActiveTab === "direct"
-                          ? "bg-red-700 text-white shadow-2xs font-semibold"
-                          : "text-[#b8adb2] hover:text-red-700 hover:bg-red-50"
-                      }`}
-                    >
-                      Paste YouTube URL
-                    </button>
+                  {/* Mode switcher tabs: Search Catalog vs Direct URL */}
+                  <div className="flex flex-wrap items-center gap-2 border-b border-[#30282e] pb-3">
                     <button
                       type="button"
                       onClick={() => setYtActiveTab("search")}
-                      className={`text-xs px-3 py-1.5 rounded-lg font-medium transition-colors ${
+                      className={`text-xs px-3.5 py-2 rounded-xl font-medium transition-all duration-200 ${
                         ytActiveTab === "search"
-                          ? "bg-red-700 text-white shadow-2xs font-semibold"
-                          : "text-[#b8adb2] hover:text-red-700 hover:bg-red-50"
+                          ? "bg-[#762d40] text-[#f7f0ee] border border-[#c56c7d]/50 shadow-[0_0_16px_rgba(197,108,125,0.22)] font-semibold"
+                          : "border border-transparent text-[#b8adb2] hover:text-[#f7f0ee] hover:bg-[#1b181d] hover:border-[#30282e]"
                       }`}
                     >
                       Search YouTube Catalog
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setYtActiveTab("direct")}
+                      className={`text-xs px-3.5 py-2 rounded-xl font-medium transition-all duration-200 ${
+                        ytActiveTab === "direct"
+                          ? "bg-[#762d40] text-[#f7f0ee] border border-[#c56c7d]/50 shadow-[0_0_16px_rgba(197,108,125,0.22)] font-semibold"
+                          : "border border-transparent text-[#b8adb2] hover:text-[#f7f0ee] hover:bg-[#1b181d] hover:border-[#30282e]"
+                      }`}
+                    >
+                      Paste YouTube URL
                     </button>
                   </div>
 
@@ -1360,7 +1362,7 @@ export function SongLibraryAdminSection() {
                         <Button
                           type="submit"
                           disabled={directYtSubmitting || !directYtUrl.trim()}
-                          className="h-9 bg-red-700 hover:bg-red-800 text-white text-xs px-5 shadow-xs"
+                          className="h-9 bg-[#c56c7d] hover:bg-[#e7a0ad] !text-[#0b0a0c] font-semibold text-xs px-5 rounded-xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_0_18px_rgba(197,108,125,0.3)]"
                         >
                           {directYtSubmitting ? (
                             <>
@@ -1392,7 +1394,7 @@ export function SongLibraryAdminSection() {
                       <Button
                         type="submit"
                         disabled={ytSearching || !ytSearchQuery.trim()}
-                        className="h-9 bg-red-700 hover:bg-red-800 text-white text-xs px-4"
+                        className="h-9 bg-[#c56c7d] hover:bg-[#e7a0ad] !text-[#0b0a0c] font-semibold text-xs px-4 rounded-xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_0_18px_rgba(197,108,125,0.3)]"
                       >
                         {ytSearching ? (
                           <>
@@ -1445,37 +1447,37 @@ export function SongLibraryAdminSection() {
                         return (
                           <div
                             key={video.videoId}
-                            className={`rounded-xl border overflow-hidden bg-[#151317] shadow-sm flex flex-col justify-between transition-all ${
+                            className={`group rounded-2xl border overflow-hidden bg-[#151317] flex flex-col justify-between transition-all duration-300 hover:-translate-y-0.5 ${
                               isAlreadyInLibrary
-                                ? "border-emerald-200 bg-emerald-50/20"
-                                : "border-[#30282e] hover:border-red-200"
+                                ? "border-emerald-500/40 bg-emerald-950/20 shadow-[0_0_20px_rgba(16,185,129,0.12)]"
+                                : "border-[#30282e] hover:border-[#c56c7d]/60 hover:bg-[#1a161c] hover:shadow-[0_0_24px_rgba(197,108,125,0.18)]"
                             }`}
                           >
-                            <div className="relative aspect-video bg-[#100d10] group">
+                            <div className="relative aspect-video bg-[#100d10] overflow-hidden">
                               <img
                                 src={video.thumbnailUrl}
                                 alt={video.title}
-                                className="h-full w-full object-cover"
+                                className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                                 loading="lazy"
                               />
                               <button
                                 type="button"
                                 onClick={() => setYtPreviewVideoId(video.videoId)}
-                                className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-90 group-hover:opacity-100 transition-opacity"
+                                className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-85 group-hover:opacity-100 transition-opacity"
                                 title="Play preview"
                               >
-                                <div className="flex size-10 items-center justify-center rounded-full bg-red-600 text-white shadow-md hover:scale-105 transition-transform">
+                                <div className="flex size-10 items-center justify-center rounded-full bg-[#c56c7d] text-[#0b0a0c] shadow-lg transition-transform duration-200 hover:scale-110">
                                   <Play className="size-4 ml-0.5" />
                                 </div>
                               </button>
                             </div>
 
-                            <div className="p-3 flex-1 flex flex-col justify-between">
+                            <div className="p-3.5 flex-1 flex flex-col justify-between">
                               <div>
-                                <h5 className="font-semibold text-xs text-[#f7f0ee] line-clamp-2 leading-tight">
+                                <h5 className="font-semibold text-xs text-[#f7f0ee] line-clamp-2 leading-snug">
                                   {video.title}
                                 </h5>
-                                <p className="text-[11px] text-stone-500 mt-1 flex items-center gap-1">
+                                <p className="text-[11px] text-[#b8adb2] mt-1 flex items-center gap-1">
                                   <span>{video.channelName}</span>
                                 </p>
                               </div>
@@ -1485,14 +1487,14 @@ export function SongLibraryAdminSection() {
                                   href={video.youtubeUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="text-[11px] text-stone-500 hover:text-red-700 flex items-center gap-1"
+                                  className="text-[11px] text-[#b8adb2] hover:text-[#e7a0ad] flex items-center gap-1 transition-colors"
                                 >
                                   <span>YouTube</span>
                                   <ExternalLink className="size-3" />
                                 </a>
 
                                 {isAlreadyInLibrary ? (
-                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md">
+                                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-200 bg-emerald-950/60 border border-emerald-500/40 px-2.5 py-1 rounded-lg">
                                     <Check className="size-3" />
                                     In Library
                                   </span>
@@ -2056,11 +2058,11 @@ export function SongLibraryAdminSection() {
                 <>
                   {/* Notes from Client */}
                   {inspectingSelections?.notes && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-xs text-amber-950">
-                      <p className="font-semibold uppercase tracking-wider text-[10px] text-amber-800 mb-1">
+                    <div className="rounded-xl border border-[#d9b98c]/35 bg-[#1b1613] p-4 text-xs text-[#f7f0ee]">
+                      <p className="font-semibold uppercase tracking-wider text-[10px] text-[#d9b98c] mb-1">
                         Client Note / Special Requests:
                       </p>
-                      <p className="italic leading-relaxed">{inspectingSelections.notes}</p>
+                      <p className="italic leading-relaxed text-[#e8dce0]">{inspectingSelections.notes}</p>
                     </div>
                   )}
 
@@ -2069,36 +2071,41 @@ export function SongLibraryAdminSection() {
                     inspectingSelections.customRequests.length > 0 && (
                       <div>
                         <div className="flex items-center justify-between mb-2">
-                          <h4 className="text-xs font-semibold uppercase tracking-wider text-purple-900 flex items-center gap-1.5">
-                            <Plus className="size-3.5 text-purple-600" />
+                          <h4 className="text-xs font-semibold uppercase tracking-wider text-[#e7a0ad] flex items-center gap-1.5">
+                            <Plus className="size-3.5 text-[#c56c7d]" />
                             <span>
-                              Custom Song Requests Typed by Client (
+                              Client YouTube &amp; Custom Selections (
                               {inspectingSelections.customRequests.length})
                             </span>
                           </h4>
                         </div>
-                        <div className="rounded-xl border border-purple-200 bg-purple-50/40 divide-y divide-purple-100 overflow-hidden">
+                        <div className="rounded-xl border border-[#c56c7d]/35 bg-[#1b1418] divide-y divide-[#30282e] overflow-hidden">
                           {inspectingSelections.customRequests.map((req) => (
                             <div
                               key={req.id}
-                              className="p-3.5 flex flex-wrap items-center justify-between gap-2"
+                              className="p-3.5 flex flex-wrap items-center justify-between gap-2 transition-colors hover:bg-[#22191e]"
                             >
                               <div>
-                                <div className="flex items-center gap-2">
-                                  <span className="font-semibold text-xs text-purple-950">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-xs text-[#f7f0ee]">
                                     {req.songTitle}
                                   </span>
-                                  <span className="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-800 border border-purple-200">
+                                  <span className="rounded-full bg-[#100d10] px-2 py-0.5 text-[10px] font-semibold text-[#d9b98c] border border-[#30282e]">
                                     {req.eventGroup}
                                   </span>
+                                  {req.purpose && (
+                                    <span className="rounded-full bg-[#762d40]/40 px-2 py-0.5 text-[10px] font-semibold text-[#e7a0ad] border border-[#c56c7d]/40">
+                                      {req.purpose}
+                                    </span>
+                                  )}
                                 </div>
                                 {req.artistOrDetails && (
-                                  <p className="text-[11px] text-purple-800 mt-0.5">
+                                  <p className="text-[11px] text-[#b8adb2] mt-0.5">
                                     Artist / Version: {req.artistOrDetails}
                                   </p>
                                 )}
                                 {req.notes && (
-                                  <p className="text-[11px] italic text-[#b8adb2] mt-0.5">
+                                  <p className="text-[11px] italic text-[#82767d] mt-0.5">
                                     Note: &quot;{req.notes}&quot;
                                   </p>
                                 )}
@@ -2108,7 +2115,7 @@ export function SongLibraryAdminSection() {
                                   href={req.youtubeUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-red-600 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1 hover:bg-red-100 transition-colors"
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#e7a0ad] bg-[#100d10] border border-[#30282e] rounded-lg px-2.5 py-1 hover:border-[#c56c7d]/60 hover:bg-[#241b20] transition-all"
                                 >
                                   <Youtube className="size-3" />
                                   <span>Reference Link</span>

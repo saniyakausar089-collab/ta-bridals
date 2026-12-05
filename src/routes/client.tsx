@@ -72,6 +72,8 @@ function ClientRouteComponent() {
   const [checkingStatus, setCheckingStatus] = useState<boolean>(false);
   const [authError, setAuthError] = useState<string>("");
   const [successNotice, setSuccessNotice] = useState<string>("");
+  const [requiresPasswordReset, setRequiresPasswordReset] = useState<boolean>(false);
+  const [sendingReset, setSendingReset] = useState<boolean>(false);
 
   // Songs & selections state for authenticated clients
   const [songs, setSongs] = useState<SongItem[]>([]);
@@ -164,12 +166,14 @@ function ClientRouteComponent() {
     e.preventDefault();
     setAuthError("");
     setSuccessNotice("");
+    setRequiresPasswordReset(false);
     setLoading(true);
 
     try {
       const res = await clientLogin(loginIdentifier, loginPassword);
       if (!res.success || !res.client) {
         setAuthError(res.error || "Login failed.");
+        setRequiresPasswordReset(Boolean(res.requiresPasswordReset));
       } else {
         setSession(res.client);
       }
@@ -177,6 +181,48 @@ function ClientRouteComponent() {
       setAuthError(err instanceof Error ? err.message : "Failed to sign in.");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    const raw = loginIdentifier.trim();
+    if (!raw) {
+      setAuthError("Enter your registered email address or mobile number first.");
+      return;
+    }
+    setSendingReset(true);
+    setAuthError("");
+    setSuccessNotice("");
+    try {
+      let targetEmail = raw.includes("@") ? raw.toLowerCase() : "";
+      if (!targetEmail) {
+        const digits = sanitizeMobileInput(raw);
+        if (digits.length === 10) {
+          const { data } = await (supabase as any).rpc("resolve_auth_email_by_phone", {
+            p_phone: digits,
+          });
+          if (data) targetEmail = String(data).toLowerCase();
+        }
+      }
+      if (!targetEmail) {
+        setAuthError("Could not find a registered email for this account. Please enter your email address.");
+        return;
+      }
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo: typeof window !== "undefined" ? `${window.location.origin}/client` : undefined,
+      });
+      if (error) {
+        setAuthError(error.message);
+      } else {
+        setRequiresPasswordReset(false);
+        setSuccessNotice(
+          `Password reset link sent to ${targetEmail}. Choose a new, unique password and sign in again.`,
+        );
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "Failed to send password reset email.");
+    } finally {
+      setSendingReset(false);
     }
   };
 
@@ -197,8 +243,14 @@ function ClientRouteComponent() {
         confirmPassword,
       });
 
-      if (!res.success || !res.client) {
+      if (!res.success) {
         setAuthError(res.error || "Signup failed.");
+      } else if (res.requiresEmailConfirmation || !res.client) {
+        setMode("login");
+        setLoginIdentifier(signupEmail.trim());
+        setSuccessNotice(
+          "Account created! Please check your email inbox to confirm your address, then sign in below.",
+        );
       } else {
         setSession(res.client);
         setSuccessNotice("Welcome to TA Bridals! Your wedding song portal is ready.");
@@ -254,55 +306,55 @@ function ClientRouteComponent() {
     };
   }, [audioElement]);
 
+  const loadClientPortalData = useCallback(async (clientId: string) => {
+    setLoadingSongs(true);
+    try {
+      const [loadedSongs, savedSelections, customSongs] = await Promise.all([
+        getAllSharedSongs(),
+        getClientSelections(clientId),
+        getClientCustomSongRequests(clientId),
+      ]);
+      setSongs(loadedSongs);
+      setSelections(
+        savedSelections.map((s) => ({
+          id: s.id,
+          clientId: s.clientId,
+          songId: s.songId,
+          eventGroup: s.eventGroup,
+          purpose: s.purpose || "Wedding Event",
+          notes: s.notes,
+        })),
+      );
+      setCustomSongRequests(customSongs);
+      const dbNotes = savedSelections.find((s) => s.notes)?.notes;
+      if (dbNotes) {
+        setClientSelectionNotes(dbNotes);
+      } else if (typeof window !== "undefined") {
+        try {
+          const raw = localStorage.getItem("ta_bridals_mock_client_selections");
+          if (raw) {
+            const map = JSON.parse(raw);
+            if (map[clientId] && map[clientId].notes) {
+              setClientSelectionNotes(map[clientId].notes);
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+    } catch (err) {
+      console.error("Failed to load client library songs:", err);
+    } finally {
+      setLoadingSongs(false);
+    }
+  }, []);
+
   // Load shared song library, custom song requests & existing selections when client is signed in
   useEffect(() => {
     if (session && session.approvalStatus !== "rejected") {
-      void (async () => {
-        setLoadingSongs(true);
-        try {
-          const [loadedSongs, savedSelections, customSongs] = await Promise.all([
-            getAllSharedSongs(),
-            getClientSelections(session.id),
-            getClientCustomSongRequests(session.id),
-          ]);
-          setSongs(loadedSongs);
-          setSelections(
-            savedSelections.map((s) => ({
-              id: s.id,
-              clientId: s.clientId,
-              songId: s.songId,
-              eventGroup: s.eventGroup,
-              purpose: s.purpose || "Wedding Event",
-              notes: s.notes,
-            })),
-          );
-          setCustomSongRequests(customSongs);
-          const dbNotes = savedSelections.find((s) => s.notes)?.notes;
-          if (dbNotes) {
-            setClientSelectionNotes(dbNotes);
-          }
-
-          if (typeof window !== "undefined") {
-            try {
-              const raw = localStorage.getItem("ta_bridals_mock_client_selections");
-              if (raw) {
-                const map = JSON.parse(raw);
-                if (map[session.id] && map[session.id].notes) {
-                  setClientSelectionNotes(map[session.id].notes);
-                }
-              }
-            } catch {
-              // ignore
-            }
-          }
-        } catch (err) {
-          console.error("Failed to load client library songs:", err);
-        } finally {
-          setLoadingSongs(false);
-        }
-      })();
+      void loadClientPortalData(session.id);
     }
-  }, [session?.approvalStatus, session?.id]);
+  }, [session?.approvalStatus, session?.id, loadClientPortalData]);
 
   // YouTube preview player state
   const [activeYouTubeVideoId, setActiveYouTubeVideoId] = useState<string | null>(null);
@@ -708,6 +760,11 @@ function ClientRouteComponent() {
             session={session}
             songs={songs}
             loadingSongs={loadingSongs}
+            onRefreshSongs={() => {
+              if (session?.id) {
+                void loadClientPortalData(session.id);
+              }
+            }}
             selections={selections}
             onAddSelection={handleAddSelection}
             onUpdateSelection={handleUpdateSelection}
@@ -810,15 +867,29 @@ function ClientRouteComponent() {
 
           {/* Feedback Alerts */}
           {authError && (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-              <AlertCircle className="size-4 shrink-0 mt-0.5" />
-              <span>{authError}</span>
+            <div className="mt-4 space-y-2 rounded-xl border border-rose-500/40 bg-rose-950/60 p-3 text-xs text-rose-100">
+              <div className="flex items-start gap-2">
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-300" />
+                <span>{authError}</span>
+              </div>
+              {requiresPasswordReset && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={sendingReset}
+                  onClick={() => void handleSendPasswordReset()}
+                  className="h-7 border-rose-400/40 bg-rose-900/40 text-[11px] text-rose-100 hover:bg-rose-800/60"
+                >
+                  {sendingReset ? "Sending reset link..." : "Send Password Reset Email"}
+                </Button>
+              )}
             </div>
           )}
 
           {successNotice && (
-            <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
-              <CheckCircle2 className="size-4 shrink-0 mt-0.5" />
+            <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/60 p-3 text-xs text-emerald-100">
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-300" />
               <span>{successNotice}</span>
             </div>
           )}
@@ -827,23 +898,26 @@ function ClientRouteComponent() {
           {mode === "login" ? (
             <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-[#b8adb2]">Mobile Number</label>
+                <label className="block text-xs font-medium text-[#b8adb2]">
+                  Email or Mobile Number
+                </label>
                 <div className="relative mt-1">
-                  <Phone className="absolute left-3 top-2.5 size-4 text-stone-400" />
+                  <Mail className="absolute left-3 top-2.5 size-4 text-[#82767d]" />
                   <Input
-                    type="tel"
-                    inputMode="numeric"
+                    type="text"
                     required
-                    placeholder="Enter your 10-digit mobile number"
+                    placeholder="Enter your email or 10-digit mobile number"
                     value={loginIdentifier}
-                    onChange={(e) => setLoginIdentifier(sanitizeMobileInput(e.target.value))}
-                    maxLength={10}
+                    onChange={(e) => {
+                      setLoginIdentifier(e.target.value);
+                      setRequiresPasswordReset(false);
+                    }}
                     className="pl-9 text-xs"
-                    autoComplete="tel"
+                    autoComplete="username"
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-stone-400">
-                  Enter your 10-digit Indian mobile number
+                <p className="mt-1 text-[11px] text-[#82767d]">
+                  Sign in with your registered email address or 10-digit mobile number
                 </p>
               </div>
 
@@ -969,10 +1043,10 @@ function ClientRouteComponent() {
                 </div>
               </div>
 
-              <div className="rounded-lg bg-[#151317] border border-[#30282e] p-2.5 text-[11px] text-[#82767d]">
-                <strong>Studio Approval Policy:</strong> Client accounts are reviewed by the TA
-                Bridals admin before song library access is granted. Signups always start as
-                &quot;pending&quot;.
+              <div className="rounded-lg border border-[#30282e] bg-[#100d10] p-2.5 text-[11px] text-[#b8adb2]">
+                <strong className="text-[#d9b98c]">Instant Portal Access:</strong> Create your
+                couple account with a strong, unique password to immediately browse and select your
+                wedding soundtrack.
               </div>
 
               <Button

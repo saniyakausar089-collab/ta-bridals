@@ -53,9 +53,11 @@ import {
   buildPostProductionProjects,
   calculateDefaultDeadline,
   compareDeliverablesByPriority,
+  computeDeliverableStatusCounts,
   DEFAULT_POST_PRODUCTION_SETTINGS,
   getDaysRemaining,
   getDeliverablePriorityInfo,
+  normalizeDeliverableStatus,
   type PostProductionAssignment,
   type PostProductionDeliverable,
   type PostProductionEventMeta,
@@ -139,6 +141,7 @@ export function PostProductionPortal({
 
   const [searchQuery, setSearchQuery] = useState(externalQuery);
   const [projectFilter, setProjectFilter] = useState<string>("all");
+  const [taskStatusFilter, setTaskStatusFilter] = useState<string>("all");
   const [expandedProjectIds, setExpandedProjectIds] = useState<Record<string, boolean>>({});
   const [selectedDeliverable, setSelectedDeliverable] = useState<PostProductionDeliverable | null>(
     null,
@@ -244,7 +247,10 @@ export function PostProductionPortal({
     ).length;
     const completedProjects = projects.filter((p) => p.status === "Completed").length;
 
-    const pendingDeliverables = activeDeliverables.filter((d) => d.status !== "Delivered");
+    const statusCounts = computeDeliverableStatusCounts(activeDeliverables);
+    const pendingDeliverables = activeDeliverables.filter(
+      (d) => normalizeDeliverableStatus(d.status) !== "Delivered",
+    );
     const tasksDueThisWeek = pendingDeliverables.filter((d) => {
       const days = getDaysRemaining(d.deadline, todayStr);
       return days !== null && days >= 0 && days <= 7;
@@ -253,9 +259,7 @@ export function PostProductionPortal({
       const days = getDaysRemaining(d.deadline, todayStr);
       return days !== null && days < 0;
     }).length;
-    const awaitingApproval = activeDeliverables.filter(
-      (d) => d.status === "Submitted for Review",
-    ).length;
+    const awaitingApproval = statusCounts.submittedForReview;
 
     return {
       totalProjects,
@@ -266,6 +270,7 @@ export function PostProductionPortal({
       tasksDueThisWeek,
       overdueTasks,
       awaitingApproval,
+      statusCounts,
     };
   }, [projects, activeDeliverables, todayStr]);
 
@@ -578,31 +583,107 @@ export function PostProductionPortal({
       {/* 1. OVERVIEW */}
       {activeTab === "overview" && isAdmin && (
         <div className="space-y-6">
+          {/* Deliverable Workflow Status Cards (Real DB counts + interactive hover glow) */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
+                Deliverable Workflow Status ({kpis.statusCounts.total} Total)
+              </p>
+              <span className="text-[11px] text-[#82767d]">Click any card to inspect tasks</span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                {
+                  label: "Assigned",
+                  value: kpis.statusCounts.assigned,
+                  sub: "Queued / Not started",
+                  filterKey: "Assigned",
+                  borderHover: "hover:border-[#e7a0ad]/60 hover:shadow-[0_0_24px_rgba(231,160,173,0.16)]",
+                  accent: "text-[#e7a0ad]",
+                  dot: "bg-[#e7a0ad]",
+                },
+                {
+                  label: "In Progress",
+                  value: kpis.statusCounts.inProgress,
+                  sub: "Currently in editing",
+                  filterKey: "In Progress",
+                  borderHover: "hover:border-amber-400/60 hover:shadow-[0_0_24px_rgba(245,158,11,0.18)]",
+                  accent: "text-amber-300",
+                  dot: "bg-amber-400",
+                },
+                {
+                  label: "Pending / Review",
+                  value:
+                    kpis.statusCounts.submittedForReview +
+                    kpis.statusCounts.changesRequested +
+                    kpis.statusCounts.onHold +
+                    kpis.statusCounts.blocked,
+                  sub: `${kpis.statusCounts.submittedForReview} In Review · ${kpis.statusCounts.onHold + kpis.statusCounts.blocked + kpis.statusCounts.changesRequested} Hold/Changes`,
+                  filterKey: "Submitted for Review",
+                  borderHover: "hover:border-sky-400/60 hover:shadow-[0_0_24px_rgba(56,189,248,0.18)]",
+                  accent: "text-sky-300",
+                  dot: "bg-sky-400",
+                },
+                {
+                  label: "Completed",
+                  value: kpis.statusCounts.completed,
+                  sub: `${kpis.statusCounts.delivered} Delivered · ${kpis.statusCounts.approved} Approved`,
+                  filterKey: "Completed",
+                  borderHover: "hover:border-emerald-400/60 hover:shadow-[0_0_24px_rgba(52,211,153,0.18)]",
+                  accent: "text-emerald-300",
+                  dot: "bg-emerald-400",
+                },
+              ].map((card) => (
+                <button
+                  key={card.label}
+                  type="button"
+                  onClick={() => {
+                    setTaskStatusFilter(card.filterKey);
+                    setActiveTab("my-tasks");
+                  }}
+                  className={`group rounded-2xl border border-[#30282e] bg-gradient-to-br from-[#19151a] to-[#131115] p-4 text-left transition-all duration-300 hover:-translate-y-0.5 hover:bg-[#1d181f] ${card.borderHover}`}
+                >
+                  <div className="flex items-center justify-between">
+                    <p className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${card.accent}`}>
+                      {card.label}
+                    </p>
+                    <span className={`size-2 rounded-full ${card.dot} transition-transform duration-300 group-hover:scale-125`} />
+                  </div>
+                  <p className="mt-2 font-serif text-3xl text-[#f7f0ee]">{card.value}</p>
+                  <p className="mt-1 text-xs text-[#82767d] group-hover:text-[#b8adb2] transition-colors">
+                    {card.sub}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Project & Deadline KPIs */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { label: "Total Projects", value: kpis.totalProjects, sub: "Synced from All Shoots" },
-              { label: "Upcoming Projects", value: kpis.upcomingProjects, sub: "Awaiting shoot date" },
-              { label: "Active Production", value: kpis.activeProjects, sub: "Completed events in edit" },
-              { label: "Completed Projects", value: kpis.completedProjects, sub: "100% approved & delivered" },
-              { label: "Pending Deliverables", value: kpis.pendingDeliverablesCount, sub: "Active deliverables" },
-              { label: "Due This Week", value: kpis.tasksDueThisWeek, sub: "Next 7 days" },
-              { label: "Overdue Tasks", value: kpis.overdueTasks, sub: "Past deadline", danger: kpis.overdueTasks > 0 },
-              { label: "Awaiting Approval", value: kpis.awaitingApproval, sub: "Submitted for review" },
+              { label: "Total Projects", value: kpis.totalProjects, sub: "Synced from All Shoots", targetTab: "projects" as PostProductionTab },
+              { label: "Upcoming Projects", value: kpis.upcomingProjects, sub: "Awaiting shoot date", targetTab: "projects" as PostProductionTab },
+              { label: "Active Production", value: kpis.activeProjects, sub: "Completed events in edit", targetTab: "projects" as PostProductionTab },
+              { label: "Overdue Tasks", value: kpis.overdueTasks, sub: `${kpis.tasksDueThisWeek} due this week`, danger: kpis.overdueTasks > 0, targetTab: "my-tasks" as PostProductionTab },
             ].map((card) => (
-              <div
+              <button
                 key={card.label}
-                className={`rounded-2xl border p-4 ${
+                type="button"
+                onClick={() => setActiveTab(card.targetTab)}
+                className={`group rounded-2xl border p-4 text-left transition-all duration-300 hover:-translate-y-0.5 ${
                   card.danger
-                    ? "border-rose-500/40 bg-rose-500/10"
-                    : "border-[#30282e] bg-[#151317]"
+                    ? "border-rose-500/40 bg-rose-500/10 hover:border-rose-400/70 hover:shadow-[0_0_24px_rgba(244,63,94,0.2)]"
+                    : "border-[#30282e] bg-[#151317] hover:border-[#c56c7d]/50 hover:bg-[#1a161c] hover:shadow-[0_0_22px_rgba(197,108,125,0.14)]"
                 }`}
               >
                 <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#d9b98c]">
                   {card.label}
                 </p>
                 <p className="mt-2 font-serif text-3xl text-[#f7f0ee]">{card.value}</p>
-                <p className="mt-1 text-xs text-[#82767d]">{card.sub}</p>
-              </div>
+                <p className="mt-1 text-xs text-[#82767d] group-hover:text-[#b8adb2] transition-colors">
+                  {card.sub}
+                </p>
+              </button>
             ))}
           </div>
 
@@ -1131,12 +1212,37 @@ export function PostProductionPortal({
             </div>
           </div>
 
+          <div className="flex flex-wrap gap-1.5">
+            {["all", "Assigned", "In Progress", "Submitted for Review", "Completed", "On Hold", "Blocked"].map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setTaskStatusFilter(st)}
+                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  taskStatusFilter === st
+                    ? "bg-[#c56c7d] !text-[#0b0a0c]"
+                    : "border border-[#30282e] bg-[#151317] text-[#b8adb2] hover:text-[#f7f0ee]"
+                }`}
+              >
+                {st === "all" ? "All Statuses" : st}
+              </button>
+            ))}
+          </div>
+
           <div className="space-y-2.5">
             {myTasks
               .filter((t) => {
+                const norm = normalizeDeliverableStatus(t.status);
+                if (taskStatusFilter !== "all") {
+                  if (taskStatusFilter === "Completed") {
+                    if (norm !== "Approved" && norm !== "Delivered") return false;
+                  } else if (norm !== taskStatusFilter) {
+                    return false;
+                  }
+                }
                 if (!searchQuery.trim()) return true;
                 const shoot = shootById.get(t.shoot_id);
-                const text = `${t.title} ${shoot?.couple_name || ""} ${shoot?.event_type || ""} ${t.status}`.toLowerCase();
+                const text = `${t.title} ${shoot?.couple_name || ""} ${shoot?.event_type || ""} ${norm}`.toLowerCase();
                 return text.includes(searchQuery.toLowerCase());
               })
               .map((deliv) => {
@@ -1576,7 +1682,7 @@ export function PostProductionPortal({
                     "Blocked",
                   ].map((st) => ({
                     status: st.replace("Submitted for Review", "In Review"),
-                    count: activeDeliverables.filter((d) => d.status === st).length,
+                    count: activeDeliverables.filter((d) => normalizeDeliverableStatus(d.status) === st).length,
                   }))}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke="#30282e" />

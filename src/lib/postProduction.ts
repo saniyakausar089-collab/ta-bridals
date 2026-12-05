@@ -33,6 +33,111 @@ export const TEAM_MEMBER_ALLOWED_STATUSES: DeliverableStatus[] = [
   "Blocked",
 ];
 
+const STATUS_LOOKUP: Record<string, DeliverableStatus> = {
+  assigned: "Assigned",
+  not_started: "Assigned",
+  "not started": "Assigned",
+  pending: "Assigned",
+  in_progress: "In Progress",
+  "in progress": "In Progress",
+  inprogress: "In Progress",
+  working: "In Progress",
+  submitted_for_review: "Submitted for Review",
+  "submitted for review": "Submitted for Review",
+  in_review: "Submitted for Review",
+  "in review": "Submitted for Review",
+  approved: "Approved",
+  delivered: "Delivered",
+  completed: "Delivered",
+  changes_requested: "Changes Requested",
+  "changes requested": "Changes Requested",
+  on_hold: "On Hold",
+  "on hold": "On Hold",
+  blocked: "Blocked",
+};
+
+/**
+ * Normalizes deliverable status strings (handling casing, underscores, and legacy variants)
+ * into a canonical DeliverableStatus so dashboard counts never miss records.
+ */
+export function normalizeDeliverableStatus(rawStatus: unknown): DeliverableStatus {
+  const cleaned = String(rawStatus ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  return STATUS_LOOKUP[cleaned] ?? "Assigned";
+}
+
+export interface DeliverableStatusCounts {
+  total: number;
+  assigned: number;
+  inProgress: number;
+  submittedForReview: number;
+  approved: number;
+  delivered: number;
+  completed: number;
+  changesRequested: number;
+  onHold: number;
+  blocked: number;
+  pending: number;
+}
+
+/**
+ * Computes mutually exclusive workflow status counts across deliverables.
+ * Each deliverable is counted in exactly one canonical status bucket.
+ */
+export function computeDeliverableStatusCounts(
+  deliverables: Pick<PostProductionDeliverable, "status">[],
+): DeliverableStatusCounts {
+  const counts: DeliverableStatusCounts = {
+    total: deliverables.length,
+    assigned: 0,
+    inProgress: 0,
+    submittedForReview: 0,
+    approved: 0,
+    delivered: 0,
+    completed: 0,
+    changesRequested: 0,
+    onHold: 0,
+    blocked: 0,
+    pending: 0,
+  };
+
+  for (const d of deliverables) {
+    const status = normalizeDeliverableStatus(d.status);
+    switch (status) {
+      case "Assigned":
+        counts.assigned += 1;
+        break;
+      case "In Progress":
+        counts.inProgress += 1;
+        break;
+      case "Submitted for Review":
+        counts.submittedForReview += 1;
+        break;
+      case "Approved":
+        counts.approved += 1;
+        break;
+      case "Delivered":
+        counts.delivered += 1;
+        break;
+      case "Changes Requested":
+        counts.changesRequested += 1;
+        break;
+      case "On Hold":
+        counts.onHold += 1;
+        break;
+      case "Blocked":
+        counts.blocked += 1;
+        break;
+    }
+  }
+
+  counts.completed = counts.approved + counts.delivered;
+  counts.pending = counts.assigned + counts.changesRequested + counts.onHold + counts.blocked;
+  return counts;
+}
+
 export interface DeliverableTemplate {
   key: string;
   title: string;

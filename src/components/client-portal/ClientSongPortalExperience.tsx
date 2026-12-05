@@ -14,6 +14,7 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -34,7 +35,7 @@ import {
   type WeddingEventGroup,
 } from "@/types/songLibrary";
 
-type PortalTab = "home" | "categories" | "add-song" | "selected";
+type PortalTab = "home" | "categories" | "youtube-search" | "add-song" | "selected";
 
 function formatSeconds(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return "0:00";
@@ -47,6 +48,7 @@ export interface ClientSongPortalExperienceProps {
   session: ClientProfile;
   songs: SongItem[];
   loadingSongs: boolean;
+  onRefreshSongs?: () => void;
   selections?: ClientSongSelectionItem[];
   onAddSelection?: (
     songId: string,
@@ -96,6 +98,7 @@ export function ClientSongPortalExperience({
   session,
   songs,
   loadingSongs,
+  onRefreshSongs,
   selections,
   onAddSelection,
   onUpdateSelection,
@@ -133,8 +136,23 @@ export function ClientSongPortalExperience({
     Record<string, { eventGroup?: WeddingEventGroup; purpose?: SelectionPurpose }>
   >({});
 
-  // Add Song state (Method A: YouTube, Method B: Manual)
-  const [addMethod, setAddMethod] = useState<"youtube" | "manual">("youtube");
+  // Add Song state (Method A: YouTube URL, Method B: Manual, Method C: Search YouTube)
+  const [addMethod, setAddMethod] = useState<"search" | "youtube" | "manual">("youtube");
+  const [ytSearchQuery, setYtSearchQuery] = useState("");
+  const [ytSearching, setYtSearching] = useState(false);
+  const [ytSearchResults, setYtSearchResults] = useState<
+    Array<{
+      videoId: string;
+      title: string;
+      channelName: string;
+      thumbnailUrl: string;
+      youtubeUrl: string;
+      description?: string;
+    }>
+  >([]);
+  const [ytSearchEventGroup, setYtSearchEventGroup] = useState<WeddingEventGroup>("Haldi");
+  const [ytSearchPurpose, setYtSearchPurpose] = useState<SelectionPurpose>("Wedding Event");
+  const [addingYtVideoId, setAddingYtVideoId] = useState<string | null>(null);
   const [ytUrl, setYtUrl] = useState("");
   const [ytTitle, setYtTitle] = useState("");
   const [ytArtist, setYtArtist] = useState("");
@@ -265,6 +283,85 @@ export function ClientSongPortalExperience({
   }, [effectiveSelections, customSongRequests, songById, selectedPurposeFilter]);
 
   const playingSong = playingSongId ? songById.get(playingSongId) : undefined;
+
+  async function handleClientYouTubeSearch(e: React.FormEvent) {
+    e.preventDefault();
+    const q = ytSearchQuery.trim();
+    if (!q) return;
+    setYtSearching(true);
+    setAddMessage(null);
+    try {
+      const res = await fetch(`/api/youtube/search?q=${encodeURIComponent(q)}&limit=12`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setYtSearchResults([]);
+        setAddMessage({
+          type: "error",
+          text:
+            data.error ||
+            "YouTube search is currently unavailable. You can paste a YouTube URL manually.",
+        });
+        return;
+      }
+      const list = Array.isArray(data.results) ? data.results : [];
+      setYtSearchResults(list);
+      if (list.length === 0) {
+        setAddMessage({
+          type: "error",
+          text: "No matching YouTube music videos found. Try different keywords or paste a YouTube URL.",
+        });
+      }
+    } catch (err) {
+      setAddMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Failed to search YouTube.",
+      });
+    } finally {
+      setYtSearching(false);
+    }
+  }
+
+  async function handleAddSearchedYouTubeSong(video: {
+    videoId: string;
+    title: string;
+    channelName: string;
+    youtubeUrl: string;
+  }) {
+    setAddMessage(null);
+    const dup = customSongRequests.some(
+      (r) =>
+        r.eventGroup === ytSearchEventGroup &&
+        (r.purpose || "Wedding Event") === ytSearchPurpose &&
+        (r.songTitle.toLowerCase() === video.title.toLowerCase() ||
+          (r.youtubeUrl && r.youtubeUrl.trim() === video.youtubeUrl.trim())),
+    );
+    if (dup) {
+      setAddMessage({
+        type: "error",
+        text: `"${video.title}" is already selected for ${ytSearchEventGroup} (${ytSearchPurpose}).`,
+      });
+      return;
+    }
+
+    setAddingYtVideoId(video.videoId);
+    const res = await onAddCustomSong({
+      songTitle: video.title,
+      artistOrDetails: video.channelName,
+      eventGroup: ytSearchEventGroup,
+      purpose: ytSearchPurpose,
+      youtubeUrl: video.youtubeUrl,
+    });
+    setAddingYtVideoId(null);
+
+    if (!res.success) {
+      setAddMessage({ type: "error", text: res.error || "Could not add this song." });
+    } else {
+      setAddMessage({
+        type: "success",
+        text: `Added "${video.title}" to your project for ${ytSearchEventGroup} (${ytSearchPurpose})!`,
+      });
+    }
+  }
 
   async function handleSubmitYouTube(e: React.FormEvent) {
     e.preventDefault();
@@ -412,10 +509,10 @@ export function ClientSongPortalExperience({
     return (
       <div
         key={song.id}
-        className={`group flex flex-col justify-between overflow-hidden rounded-2xl border transition-all duration-300 ${
+        className={`group flex flex-col justify-between overflow-hidden rounded-2xl border transition-all duration-300 hover:-translate-y-0.5 ${
           isSelectedAnywhere
-            ? "border-[#c56c7d]/70 bg-gradient-to-b from-[#23141a] to-[#151317] shadow-[0_8px_30px_rgba(197,108,125,0.16)]"
-            : "border-[#30282e] bg-[#151317] hover:border-[#c56c7d]/40 hover:bg-[#1a161c]"
+            ? "border-[#c56c7d]/70 bg-gradient-to-b from-[#23141a] to-[#151317] shadow-[0_8px_30px_rgba(197,108,125,0.2)]"
+            : "border-[#30282e] bg-[#151317] hover:border-[#c56c7d]/55 hover:bg-[#1b171d] hover:shadow-[0_0_24px_rgba(197,108,125,0.16)]"
         }`}
       >
         {/* Artwork Header */}
@@ -567,8 +664,8 @@ export function ClientSongPortalExperience({
               onClick={handleAddClick}
               className={
                 isExactSelected
-                  ? "h-8 w-full border border-emerald-500/40 bg-emerald-600/20 text-xs text-emerald-200 hover:bg-emerald-600/30"
-                  : "h-8 w-full bg-[#c56c7d] text-xs font-medium text-[#0b0a0c] hover:bg-[#e7a0ad]"
+                  ? "h-8 w-full border border-emerald-500/40 bg-emerald-600/20 text-xs !text-emerald-200 hover:bg-emerald-600/30"
+                  : "h-8 w-full bg-[#c56c7d] text-xs font-semibold !text-[#0b0a0c] hover:bg-[#e7a0ad]"
               }
             >
               {isExactSelected ? (
@@ -684,6 +781,7 @@ export function ClientSongPortalExperience({
           {[
             { id: "home" as PortalTab, label: "Home", icon: Home },
             { id: "categories" as PortalTab, label: "Song Categories", icon: ListMusic },
+            { id: "youtube-search" as PortalTab, label: "YouTube Search", icon: Youtube },
             { id: "add-song" as PortalTab, label: "Add Your Own Song", icon: Plus },
             {
               id: "selected" as PortalTab,
@@ -696,11 +794,17 @@ export function ClientSongPortalExperience({
               type="button"
               role="tab"
               aria-selected={activeTab === id}
-              onClick={() => setActiveTab(id)}
-              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors ${
+              onClick={() => {
+                setActiveTab(id);
+                if (id === "youtube-search") {
+                  setAddMethod("search");
+                  setAddMessage(null);
+                }
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium transition-all duration-200 ${
                 activeTab === id
-                  ? "border border-[#c56c7d]/40 bg-[#762d40]/60 text-[#e7a0ad]"
-                  : "text-[#b8adb2] hover:bg-[#1b181d] hover:text-[#f7f0ee]"
+                  ? "border border-[#c56c7d]/50 bg-[#762d40]/70 !text-[#f7f0ee] shadow-[0_0_16px_rgba(197,108,125,0.22)]"
+                  : "border border-transparent text-[#b8adb2] hover:border-[#30282e] hover:bg-[#1b181d] hover:text-[#f7f0ee]"
               }`}
             >
               <Icon className="size-3.5" />
@@ -709,16 +813,31 @@ export function ClientSongPortalExperience({
           ))}
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          disabled={savingSelections}
-          onClick={() => void onSaveAllSelections()}
-          className="bg-[#c56c7d] text-xs font-medium text-[#0b0a0c] hover:bg-[#e7a0ad]"
-        >
-          <Heart className="mr-1.5 size-3.5" />
-          {savingSelections ? "Saving..." : `Save Soundtrack (${totalSelectedCount})`}
-        </Button>
+        <div className="flex items-center gap-2">
+          {onRefreshSongs && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={loadingSongs}
+              onClick={onRefreshSongs}
+              className="border-[#30282e] bg-[#1b181d] text-xs !text-[#e7a0ad] hover:bg-[#242026]"
+            >
+              <RefreshCw className={`mr-1.5 size-3.5 ${loadingSongs ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            disabled={savingSelections}
+            onClick={() => void onSaveAllSelections()}
+            className="bg-[#c56c7d] text-xs font-semibold !text-[#0b0a0c] hover:bg-[#e7a0ad]"
+          >
+            <Heart className="mr-1.5 size-3.5" />
+            {savingSelections ? "Saving..." : `Save Soundtrack (${totalSelectedCount})`}
+          </Button>
+        </div>
       </div>
 
       {selectionNotice && (
@@ -777,9 +896,21 @@ export function ClientSongPortalExperience({
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <Button
                   type="button"
+                  onClick={() => {
+                    setActiveTab("youtube-search");
+                    setAddMethod("search");
+                    setAddMessage(null);
+                  }}
+                  className="bg-[#c56c7d] text-xs font-semibold !text-[#0b0a0c] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#e7a0ad] hover:shadow-[0_0_20px_rgba(197,108,125,0.3)]"
+                >
+                  <Youtube className="mr-1.5 size-3.5" />
+                  Search YouTube Songs
+                </Button>
+                <Button
+                  type="button"
                   variant="outline"
                   onClick={() => setActiveTab("selected")}
-                  className="border-[#c56c7d]/40 bg-[#762d40]/30 text-xs text-[#e7a0ad]"
+                  className="border-[#c56c7d]/40 bg-[#762d40]/30 text-xs !text-[#e7a0ad] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#c56c7d]/70 hover:bg-[#762d40]/50 hover:shadow-[0_0_18px_rgba(197,108,125,0.2)]"
                 >
                   <FolderHeart className="mr-1.5 size-3.5" />
                   Selected Songs ({totalSelectedCount})
@@ -788,10 +919,10 @@ export function ClientSongPortalExperience({
                   type="button"
                   variant="outline"
                   onClick={() => setActiveTab("add-song")}
-                  className="border-[#30282e] bg-[#1b181d] text-xs text-[#d9b98c]"
+                  className="border-[#30282e] bg-[#1b181d] text-xs !text-[#d9b98c] transition-all duration-200 hover:-translate-y-0.5 hover:border-[#d9b98c]/50 hover:bg-[#241e26]"
                 >
                   <Plus className="mr-1.5 size-3.5" />
-                  Add From YouTube / Manual
+                  Paste URL / Manual
                 </Button>
               </div>
             </div>
@@ -849,7 +980,7 @@ export function ClientSongPortalExperience({
                           setActiveCategory(cat);
                           setActiveTab("categories");
                         }}
-                        className="rounded-xl border border-[#30282e] bg-[#151317] p-3.5 text-left transition-colors hover:border-[#c56c7d]/40 hover:bg-[#1b181d]"
+                        className="rounded-xl border border-[#30282e] bg-[#151317] p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#c56c7d]/60 hover:bg-[#1c181e] hover:shadow-[0_0_20px_rgba(197,108,125,0.16)]"
                       >
                         <p className="truncate font-serif text-sm text-[#f7f0ee]">{cat}</p>
                         <p className="mt-1 text-[11px] text-[#82767d]">
@@ -931,9 +1062,9 @@ export function ClientSongPortalExperience({
         </div>
       )}
 
-      {/* 3. ADD YOUR OWN SONG (YouTube + Manual) */}
-      {activeTab === "add-song" && (
-        <div className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-[#30282e] bg-[#151317] p-6">
+      {/* 3. YOUTUBE SEARCH & ADD YOUR OWN SONG */}
+      {(activeTab === "youtube-search" || activeTab === "add-song") && (
+        <div className="mx-auto max-w-3xl space-y-5 rounded-2xl border border-[#30282e] bg-[#151317] p-5 sm:p-6 shadow-[0_10px_34px_rgba(0,0,0,0.35)]">
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
               Personalize Your Soundtrack
@@ -944,7 +1075,21 @@ export function ClientSongPortalExperience({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#30282e] bg-[#0b0a0c] p-1">
+          <div className="grid grid-cols-3 gap-2 rounded-xl border border-[#30282e] bg-[#0b0a0c] p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAddMethod("search");
+                setAddMessage(null);
+              }}
+              className={`rounded-lg py-2 text-xs font-medium transition-colors ${
+                addMethod === "search"
+                  ? "bg-[#762d40] !text-[#f7f0ee]"
+                  : "!text-[#b8adb2] hover:!text-[#f7f0ee]"
+              }`}
+            >
+              Search YouTube
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -953,11 +1098,11 @@ export function ClientSongPortalExperience({
               }}
               className={`rounded-lg py-2 text-xs font-medium transition-colors ${
                 addMethod === "youtube"
-                  ? "bg-[#762d40] text-[#f7f0ee]"
-                  : "text-[#b8adb2] hover:text-[#f7f0ee]"
+                  ? "bg-[#762d40] !text-[#f7f0ee]"
+                  : "!text-[#b8adb2] hover:!text-[#f7f0ee]"
               }`}
             >
-              Add Song from YouTube
+              Paste YouTube URL
             </button>
             <button
               type="button"
@@ -967,11 +1112,11 @@ export function ClientSongPortalExperience({
               }}
               className={`rounded-lg py-2 text-xs font-medium transition-colors ${
                 addMethod === "manual"
-                  ? "bg-[#762d40] text-[#f7f0ee]"
-                  : "text-[#b8adb2] hover:text-[#f7f0ee]"
+                  ? "bg-[#762d40] !text-[#f7f0ee]"
+                  : "!text-[#b8adb2] hover:!text-[#f7f0ee]"
               }`}
             >
-              Add Song Details Manually
+              Manual Details
             </button>
           </div>
 
@@ -988,7 +1133,151 @@ export function ClientSongPortalExperience({
             </div>
           )}
 
-          {addMethod === "youtube" ? (
+          {addMethod === "search" ? (
+            <div className="space-y-4">
+              <form onSubmit={(e) => void handleClientYouTubeSearch(e)} className="flex gap-2">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#82767d]" />
+                  <Input
+                    value={ytSearchQuery}
+                    onChange={(e) => setYtSearchQuery(e.target.value)}
+                    placeholder="Search song title, artist, or movie..."
+                    className="border-[#30282e] bg-[#0b0a0c] pl-9 text-xs text-[#f7f0ee]"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  disabled={ytSearching || !ytSearchQuery.trim()}
+                  className="bg-[#c56c7d] text-xs font-semibold !text-[#0b0a0c] hover:bg-[#e7a0ad]"
+                >
+                  {ytSearching ? "Searching..." : "Search"}
+                </Button>
+              </form>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[#b8adb2]">
+                    Assign to Wedding Event
+                  </label>
+                  <select
+                    aria-label="Searched YouTube Wedding Event"
+                    value={ytSearchEventGroup}
+                    onChange={(e) => setYtSearchEventGroup(e.target.value as WeddingEventGroup)}
+                    className="h-9 w-full rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#f7f0ee]"
+                  >
+                    {WEDDING_EVENT_GROUPS.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[#b8adb2]">
+                    Usage Purpose
+                  </label>
+                  <select
+                    aria-label="Searched YouTube Purpose"
+                    value={ytSearchPurpose}
+                    onChange={(e) => setYtSearchPurpose(e.target.value as SelectionPurpose)}
+                    className="h-9 w-full rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#d9b98c]"
+                  >
+                    {SELECTION_PURPOSES.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {ytSearchResults.length > 0 && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {ytSearchResults.map((video) => {
+                    const alreadyAdded = customSongRequests.some(
+                      (r) =>
+                        r.eventGroup === ytSearchEventGroup &&
+                        (r.purpose || "Wedding Event") === ytSearchPurpose &&
+                        (r.songTitle.toLowerCase() === video.title.toLowerCase() ||
+                          (r.youtubeUrl && r.youtubeUrl.trim() === video.youtubeUrl.trim())),
+                    );
+                    return (
+                      <div
+                        key={video.videoId}
+                        className={`group flex flex-col justify-between overflow-hidden rounded-2xl border transition-all duration-300 hover:-translate-y-0.5 ${
+                          alreadyAdded
+                            ? "border-emerald-500/40 bg-emerald-950/20 shadow-[0_0_18px_rgba(16,185,129,0.14)]"
+                            : "border-[#30282e] bg-[#100d10] hover:border-[#c56c7d]/60 hover:bg-[#18141a] hover:shadow-[0_0_22px_rgba(197,108,125,0.18)]"
+                        }`}
+                      >
+                        <div className="relative aspect-video w-full overflow-hidden bg-[#0b0a0c]">
+                          <img
+                            src={video.thumbnailUrl}
+                            alt={video.title}
+                            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onOpenYouTube(video.videoId)}
+                            aria-label={`Preview ${video.title}`}
+                            className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-85 transition-opacity group-hover:opacity-100"
+                          >
+                            <span className="flex size-10 items-center justify-center rounded-full bg-[#c56c7d] text-[#0b0a0c] shadow-lg transition-transform duration-200 hover:scale-110">
+                              <Play className="ml-0.5 size-4" />
+                            </span>
+                          </button>
+                        </div>
+                        <div className="flex flex-1 flex-col justify-between p-3.5">
+                          <div>
+                            <p className="line-clamp-2 text-xs font-semibold text-[#f7f0ee]">
+                              {video.title}
+                            </p>
+                            <p className="mt-1 truncate text-[11px] text-[#b8adb2]">
+                              {video.channelName}
+                            </p>
+                          </div>
+                          <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#30282e]/70 pt-2.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => onOpenYouTube(video.videoId)}
+                              className="h-8 border-[#30282e] bg-[#1b181d] text-[11px] !text-[#e7a0ad] hover:border-[#c56c7d]/50 hover:bg-[#241d24]"
+                            >
+                              <Play className="mr-1 size-3" />
+                              Preview
+                            </Button>
+                            {alreadyAdded ? (
+                              <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-1 text-[11px] font-semibold text-emerald-200">
+                                <CheckCircle2 className="size-3" />
+                                Selected
+                              </span>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={addingYtVideoId === video.videoId}
+                                onClick={() => void handleAddSearchedYouTubeSong(video)}
+                                className="h-8 bg-[#c56c7d] text-[11px] font-semibold !text-[#0b0a0c] transition-all hover:bg-[#e7a0ad] hover:shadow-[0_0_16px_rgba(197,108,125,0.28)]"
+                              >
+                                <Plus className="mr-1 size-3" />
+                                {addingYtVideoId === video.videoId ? "Adding..." : "Select Song"}
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <p className="text-[11px] text-[#82767d]">
+                Direct YouTube selections are saved privately to your wedding project and do not
+                alter the central TA Bridals studio library.
+              </p>
+            </div>
+          ) : addMethod === "youtube" ? (
             <form onSubmit={(e) => void handleSubmitYouTube(e)} className="space-y-4">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-[#b8adb2]">

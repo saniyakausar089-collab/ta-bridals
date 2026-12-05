@@ -47,6 +47,96 @@ const CLIENT_SESSION_KEY = "ta_bridals_client_session";
 const CLIENT_PROFILES_STORAGE_KEY = "ta_bridals_mock_client_profiles";
 const LIBRARIES_STORAGE_KEY = "ta_bridals_mock_libraries";
 const SONGS_STORAGE_KEY = "ta_bridals_mock_songs";
+const LOCAL_FALLBACK_SONGS_KEY = "ta_bridals_local_fallback_songs";
+
+function getLocalFallbackSongs(): SongItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_FALLBACK_SONGS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalFallbackSong(song: SongItem): void {
+  if (typeof window === "undefined") return;
+  try {
+    const existing = getLocalFallbackSongs().filter((s) => s.id !== song.id);
+    localStorage.setItem(LOCAL_FALLBACK_SONGS_KEY, JSON.stringify([song, ...existing]));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function formatClientAuthError(
+  err: { message?: string; code?: string } | null | undefined,
+  mode: "login" | "signup",
+): { message: string; requiresPasswordReset?: boolean; requiresEmailConfirmation?: boolean } {
+  const rawMsg = (err?.message || "").trim();
+  const lower = rawMsg.toLowerCase();
+  const code = (err?.code || "").toLowerCase();
+
+  if (
+    code === "weak_password" ||
+    lower.includes("data breach") ||
+    lower.includes("pwned") ||
+    lower.includes("compromised") ||
+    lower.includes("easy to guess")
+  ) {
+    if (mode === "login") {
+      return {
+        message:
+          "For your account security, Supabase's leaked-password protection flagged this password as appearing in a known data breach. Please reset your password using your email below to sign in.",
+        requiresPasswordReset: true,
+      };
+    }
+    return {
+      message:
+        "For your security, this password appeared in a known data breach and cannot be used. Please choose a stronger, unique password (8+ characters with letters, numbers, and a symbol).",
+    };
+  }
+
+  if (lower.includes("email not confirmed") || code === "email_not_confirmed") {
+    return {
+      message:
+        "Please confirm your email address from the verification link sent to your inbox, then sign in again.",
+      requiresEmailConfirmation: true,
+    };
+  }
+
+  if (
+    lower.includes("user already registered") ||
+    lower.includes("already been registered") ||
+    code === "user_already_exists"
+  ) {
+    return {
+      message: "An account with this email already exists. Please sign in instead.",
+    };
+  }
+
+  if (lower.includes("invalid login credentials") || code === "invalid_credentials") {
+    return {
+      message: "Invalid email/mobile number or password. Please check your credentials and try again.",
+    };
+  }
+
+  if (lower.includes("rate limit") || code === "over_request_rate_limit") {
+    return {
+      message: "Too many attempts right now. Please wait a minute and try again.",
+    };
+  }
+
+  return {
+    message:
+      rawMsg ||
+      (mode === "login"
+        ? "Unable to sign in. Please check your credentials."
+        : "Unable to complete registration. Please try again."),
+  };
+}
 
 /**
  * Built-in fake demo accounts for testing in mock mode.
@@ -536,11 +626,16 @@ export async function restoreClientSession(): Promise<ClientProfile | null> {
 export async function clientLogin(
   identifier: string,
   password: string,
-): Promise<{ success: boolean; client: ClientProfile | null; error?: string }> {
+): Promise<{
+  success: boolean;
+  client: ClientProfile | null;
+  error?: string;
+  requiresPasswordReset?: boolean;
+}> {
   const raw = (identifier ?? "").trim();
 
   if (!raw) {
-    return { success: false, client: null, error: "Enter your 10-digit mobile number" };
+    return { success: false, client: null, error: "Enter your email or 10-digit mobile number." };
   }
   if (!password) {
     return { success: false, client: null, error: "Please enter your password." };
@@ -633,12 +728,13 @@ export async function clientLogin(
     }
 
     if (authError || !authUser) {
-      const msg = (authError?.message || "").toLowerCase();
-      if (msg.includes("email not confirmed")) {
+      const formatted = formatClientAuthError(authError, "login");
+      if (formatted.requiresEmailConfirmation || formatted.requiresPasswordReset) {
         return {
           success: false,
           client: null,
-          error: "Please confirm your email address from the verification link sent to your inbox, then sign in again.",
+          error: formatted.message,
+          requiresPasswordReset: formatted.requiresPasswordReset,
         };
       }
 
@@ -658,7 +754,7 @@ export async function clientLogin(
       return {
         success: false,
         client: null,
-        error: authError?.message || "Invalid mobile number or password.",
+        error: formatted.message,
       };
     }
 
@@ -750,6 +846,7 @@ export async function clientSignUp({
   success: boolean;
   client: ClientProfile | null;
   error?: string;
+  requiresEmailConfirmation?: boolean;
 }> {
   const trimmedName = fullName.trim();
   const trimmedEmail = email.trim().toLowerCase();
@@ -841,10 +938,20 @@ export async function clientSignUp({
     });
 
     if (authError || !authData.user) {
+      const formatted = formatClientAuthError(authError, "signup");
       return {
         success: false,
         client: null,
-        error: authError?.message || "Registration failed.",
+        error: formatted.message,
+      };
+    }
+
+    // Supabase returns identities = [] when email is already registered and confirmation is on
+    if (Array.isArray(authData.user.identities) && authData.user.identities.length === 0) {
+      return {
+        success: false,
+        client: null,
+        error: "An account with this email already exists. Please sign in instead.",
       };
     }
 
@@ -864,6 +971,15 @@ export async function clientSignUp({
       );
     } catch {
       // Ignore if trigger handled it
+    }
+
+    // If Supabase requires email confirmation before issuing a session
+    if (!authData.session) {
+      return {
+        success: true,
+        client: null,
+        requiresEmailConfirmation: true,
+      };
     }
 
     const newClient: ClientProfile = {
@@ -2233,7 +2349,7 @@ export async function addSongToLibrary(
       .select()
       .single();
 
-    if (error && (error.code === "42703" || error.message?.includes("language") || error.message?.includes("mood") || error.message?.includes("tags"))) {
+    if (error && (error.code === "42703" || error.message?.includes("language") || error.message?.includes("mood") || error.message?.includes("tags") || error.message?.includes("is_active"))) {
       const retryRes = await (supabase as any)
         .from("songs")
         .insert(baseInsert)
@@ -2241,6 +2357,17 @@ export async function addSongToLibrary(
         .single();
       data = retryRes.data;
       error = retryRes.error;
+
+      if (error && (error.code === "42703" || error.message?.includes("is_active"))) {
+        const { is_active: _omit, ...minimalInsert } = baseInsert;
+        const minimalRes = await (supabase as any)
+          .from("songs")
+          .insert(minimalInsert)
+          .select()
+          .single();
+        data = minimalRes.data;
+        error = minimalRes.error;
+      }
     }
 
     if (error) {
@@ -2293,6 +2420,7 @@ export async function addSongToLibrary(
         createdAt: new Date().toISOString(),
       };
       saveStoredSongs([newSong, ...songs]);
+      saveLocalFallbackSong(newSong);
       return { success: true, song: newSong };
     }
 
@@ -3035,37 +3163,50 @@ export async function getAllSharedSongs(): Promise<SongItem[]> {
     return getStoredSongs().filter((s) => activeLibIds.has(s.libraryId) && s.isActive !== false);
   }
 
-  try {
-    const libs = await getSongLibraries(false);
-    const activeLibIds = libs.map((l) => l.id);
-    if (activeLibIds.length === 0) return [];
+  const fallbackSongs = getLocalFallbackSongs().filter((s) => s.isActive !== false);
 
-    let { data, error } = await (supabase as any)
+  try {
+    // Check which libraries are explicitly archived (do not block if song_libraries RLS is empty)
+    const archivedLibIds = new Set<string>();
+    try {
+      const { data: libRows } = await (supabase as any)
+        .from("song_libraries")
+        .select("id, is_archived");
+      if (Array.isArray(libRows)) {
+        for (const l of libRows) {
+          if (l.is_archived) archivedLibIds.add(l.id);
+        }
+      }
+    } catch {
+      // Ignore if song_libraries cannot be queried separately
+    }
+
+    // Query all songs directly; filter is_active !== false & non-archived in JS so NULL is_active is preserved
+    const { data, error } = await (supabase as any)
       .from("songs")
       .select("*")
-      .in("library_id", activeLibIds)
-      .eq("is_active", true)
       .order("created_at", { ascending: false });
 
-    if (error && (error.message?.includes("is_active") || error.code === "42703")) {
-      const fallback = await (supabase as any)
-        .from("songs")
-        .select("*")
-        .in("library_id", activeLibIds)
-        .order("created_at", { ascending: false });
-      data = fallback.data;
-      error = fallback.error;
-    }
-
     if (error) {
-      console.warn("Falling back to local shared songs:", error);
-      const activeSet = new Set(activeLibIds);
-      return getStoredSongs().filter((s) => activeSet.has(s.libraryId) && s.isActive !== false);
+      console.warn("Failed to query remote songs, checking local fallback songs:", error);
+      return fallbackSongs;
     }
 
-    return (data || []).map(mapDbSongRow);
+    const remoteSongs = (data || [])
+      .filter((s: any) => s.is_active !== false && !archivedLibIds.has(s.library_id))
+      .map(mapDbSongRow);
+
+    if (fallbackSongs.length === 0) {
+      return remoteSongs;
+    }
+
+    const remoteIds = new Set(remoteSongs.map((s: SongItem) => s.id));
+    const mergedFallback = fallbackSongs.filter(
+      (s) => !remoteIds.has(s.id) && !archivedLibIds.has(s.libraryId),
+    );
+    return [...mergedFallback, ...remoteSongs];
   } catch (err) {
-    console.error("Failed to load shared songs, falling back to local cache:", err);
-    return getStoredSongs().filter((s) => s.isActive !== false);
+    console.error("Failed to load shared songs, checking local fallback:", err);
+    return fallbackSongs;
   }
 }

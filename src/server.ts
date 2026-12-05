@@ -62,13 +62,17 @@ export default {
 
         const query = url.searchParams.get("q") || "";
         const limit = parseInt(url.searchParams.get("limit") || "12", 10);
-        const searchRes = await searchYouTubeServer(query, limit);
+        const envApiKey =
+          env && typeof env === "object" && "YOUTUBE_API_KEY" in env
+            ? String((env as Record<string, unknown>).YOUTUBE_API_KEY || "")
+            : undefined;
+        const searchRes = await searchYouTubeServer(query, limit, envApiKey);
 
         return new Response(JSON.stringify(searchRes), {
-          status: searchRes.success ? 200 : 500,
+          status: searchRes.success || searchRes.missingApiKey ? 200 : 500,
           headers: {
             "Content-Type": "application/json",
-            "Cache-Control": "public, max-age=1800",
+            "Cache-Control": searchRes.success ? "public, max-age=1800" : "no-store",
           },
         });
       }

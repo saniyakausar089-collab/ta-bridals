@@ -4,6 +4,7 @@ import {
   calculateDefaultDeadline,
   canTransitionDeliverableStatus,
   DEFAULT_POST_PRODUCTION_SETTINGS,
+  normalizeDeliverableStatus,
   type DeliverableStatus,
   type PostProductionAssignment,
   type PostProductionDeliverable,
@@ -146,6 +147,7 @@ export async function loadAndSyncPostProduction(params: {
       events = (eventsRes.data ?? []) as PostProductionEventMeta[];
       deliverables = ((delivRes.data ?? []) as any[]).map((d) => ({
         ...d,
+        status: normalizeDeliverableStatus(d.status),
         revision_history: Array.isArray(d.revision_history) ? d.revision_history : [],
       }));
       assignments = (assignRes.data ?? []) as PostProductionAssignment[];
@@ -576,6 +578,7 @@ export async function loadTeamPostProductionReadOnly(params: {
       events = (eventsRes.data ?? []) as PostProductionEventMeta[];
       deliverables = ((delivRes.data ?? []) as any[]).map((d) => ({
         ...d,
+        status: normalizeDeliverableStatus(d.status),
         revision_history: Array.isArray(d.revision_history) ? d.revision_history : [],
       }));
     }
