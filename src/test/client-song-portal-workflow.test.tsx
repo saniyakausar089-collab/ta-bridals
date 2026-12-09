@@ -14,6 +14,7 @@ vi.mock("@/config/songLibraryConfig", () => ({
 
 import {
   addSongToLibrary,
+  approveClient,
   archiveSongLibrary,
   clientLogin,
   clientSignOut,
@@ -36,7 +37,7 @@ describe("TA Bridals - Complete Client Song Selection Portal Workflow", () => {
     await clientSignOut();
   });
 
-  it("1. Allows direct client signup & login without admin approval and isolates projects", async () => {
+  it("1. Creates pending client on signup, requires admin approval, and isolates projects", async () => {
     const signupA = await clientSignUp({
       fullName: "Zoya",
       partnerName: "Ayaan",
@@ -47,7 +48,7 @@ describe("TA Bridals - Complete Client Song Selection Portal Workflow", () => {
       confirmPassword: "Password123!",
     });
     expect(signupA.success).toBe(true);
-    expect(signupA.client?.approvalStatus).toBe("approved");
+    expect(signupA.client?.approvalStatus).toBe("pending");
 
     const signupB = await clientSignUp({
       fullName: "Hina",
@@ -59,7 +60,10 @@ describe("TA Bridals - Complete Client Song Selection Portal Workflow", () => {
       confirmPassword: "Password123!",
     });
     expect(signupB.success).toBe(true);
-    expect(signupB.client?.approvalStatus).toBe("approved");
+    expect(signupB.client?.approvalStatus).toBe("pending");
+
+    await approveClient(signupA.client!.id);
+    await approveClient(signupB.client!.id);
 
     // Save distinct selections for Client A and Client B
     await saveClientSelections(

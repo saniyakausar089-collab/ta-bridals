@@ -822,6 +822,8 @@ export function SongLibraryAdminSection() {
   });
 
   const pendingClientCount = clients.filter((c) => c.approvalStatus === "pending").length;
+  const approvedClientCount = clients.filter((c) => c.approvalStatus === "approved").length;
+  const rejectedClientCount = clients.filter((c) => c.approvalStatus === "rejected").length;
   const activeLibraries = showArchivedLibraries
     ? libraries
     : libraries.filter((l) => !l.isArchived);
@@ -933,6 +935,31 @@ export function SongLibraryAdminSection() {
       {/* TAB 1: CLIENTS & APPROVALS */}
       {activeTab === "clients" && (
         <div className="space-y-4">
+          {pendingClientCount > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+              <div className="flex items-center gap-2.5">
+                <Clock3 className="size-4 shrink-0 text-amber-400" />
+                <div>
+                  <span className="font-semibold text-amber-100">
+                    Pending Client Registrations ({pendingClientCount}):
+                  </span>{" "}
+                  New client accounts require Admin approval before they can access the Client Song
+                  Portal.
+                </div>
+              </div>
+              {clientStatusFilter !== "pending" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setClientStatusFilter("pending")}
+                  className="h-7 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-100 hover:bg-amber-500/30 text-xs px-3"
+                >
+                  Review Pending ({pendingClientCount})
+                </Button>
+              )}
+            </div>
+          )}
+
           {/* Filter Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#30282e] bg-[#151317] p-3 shadow-2xs">
             <div className="relative flex-1 min-w-[220px]">
@@ -947,20 +974,30 @@ export function SongLibraryAdminSection() {
 
             <div className="flex items-center gap-1.5 text-xs">
               <span className="text-[#89887e]">Status:</span>
-              {(["all", "pending", "approved", "rejected"] as const).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  onClick={() => setClientStatusFilter(status)}
-                  className={`capitalize rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                    clientStatusFilter === status
-                      ? "bg-[#762d40] text-white border border-[#c56c7d]/40 shadow-[0_0_10px_rgba(197,108,125,0.25)]"
-                      : "bg-[#1b181d] text-[#b8adb2] hover:bg-[#252026]"
-                  }`}
-                >
-                  {status}
-                </button>
-              ))}
+              {(["all", "pending", "approved", "rejected"] as const).map((status) => {
+                const count =
+                  status === "all"
+                    ? clients.length
+                    : status === "pending"
+                      ? pendingClientCount
+                      : status === "approved"
+                        ? approvedClientCount
+                        : rejectedClientCount;
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => setClientStatusFilter(status)}
+                    className={`capitalize rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      clientStatusFilter === status
+                        ? "bg-[#762d40] text-white border border-[#c56c7d]/40 shadow-[0_0_10px_rgba(197,108,125,0.25)]"
+                        : "bg-[#1b181d] text-[#b8adb2] hover:bg-[#252026]"
+                    }`}
+                  >
+                    {status} ({count})
+                  </button>
+                );
+              })}
               <Button
                 variant="ghost"
                 size="sm"
@@ -1046,6 +1083,16 @@ export function SongLibraryAdminSection() {
                             {client.partnerName && (
                               <div className="text-[11px] text-[#b8adb2]">
                                 &amp; {client.partnerName}
+                              </div>
+                            )}
+                            {client.createdAt && (
+                              <div className="text-[10px] text-[#82767d] mt-0.5">
+                                Registered:{" "}
+                                {new Date(client.createdAt).toLocaleDateString("en-IN", {
+                                  day: "2-digit",
+                                  month: "short",
+                                  year: "numeric",
+                                })}
                               </div>
                             )}
                           </td>

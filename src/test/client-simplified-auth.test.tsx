@@ -33,11 +33,13 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 import {
+  approveClient,
   clientLogin,
   clientSignOut,
   clientSignUp,
   getAllSharedSongs,
   getClientSelections,
+  rejectClient,
   restoreClientSession,
   saveClientSelections,
 } from "@/lib/songLibraryService";
@@ -54,7 +56,7 @@ describe("Simplified Client Portal Authentication", () => {
   });
 
   describe("Service layer (email + password only)", () => {
-    it("allows new client signup with only email and password", async () => {
+    it("allows new client signup with only email and password and sets pending status", async () => {
       const res = await clientSignUp({
         email: "bride.groom@example.com",
         password: "StrongPassword123",
@@ -63,10 +65,11 @@ describe("Simplified Client Portal Authentication", () => {
       expect(res.success).toBe(true);
       expect(res.client).toBeDefined();
       expect(res.client?.email).toBe("bride.groom@example.com");
-      expect(res.client?.approvalStatus).toBe("approved");
+      expect(res.client?.approvalStatus).toBe("pending");
 
       const restored = await restoreClientSession();
       expect(restored?.email).toBe("bride.groom@example.com");
+      expect(restored?.approvalStatus).toBe("pending");
     });
 
     it("enforces password validation (minimum 6 characters) on email-only signup", async () => {
@@ -132,7 +135,7 @@ describe("Simplified Client Portal Authentication", () => {
       expect(screen.queryByText(/Confirm/i)).not.toBeInTheDocument();
     });
 
-    it("creates an account via the simplified signup form and enters the client portal", async () => {
+    it("creates an account via the simplified signup form with Pending Approval and blocks portal access", async () => {
       render(<ClientPage />);
 
       const signupTab = await screen.findByRole("button", { name: /New Client Signup/i });
@@ -147,17 +150,24 @@ describe("Simplified Client Portal Authentication", () => {
       fireEvent.click(screen.getByRole("button", { name: /Create Account/i }));
 
       await waitFor(() => {
-        expect(screen.getByText(/TA Bridals Song Library/i)).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            /Your account has been created successfully\. Please wait for Admin approval before accessing the Client Portal\./i,
+          ),
+        ).toBeInTheDocument();
       });
+      expect(screen.getByText(/Pending Approval/i)).toBeInTheDocument();
+      expect(screen.queryByText(/TA Bridals Song Library/i)).not.toBeInTheDocument();
     });
 
-    it("signs in an existing client via the simplified login form", async () => {
-      await clientSignUp({
+    it("blocks pending and rejected clients on direct /client access, and grants portal access once approved", async () => {
+      const signup = await clientSignUp({
         email: "returning@example.com",
         password: "ReturnPass123",
       });
       await clientSignOut();
 
+      // Pending client logs in -> blocked from portal
       render(<ClientPage />);
 
       fireEvent.change(await screen.findByLabelText("Email Address"), {
@@ -169,8 +179,24 @@ describe("Simplified Client Portal Authentication", () => {
       fireEvent.click(screen.getByRole("button", { name: /Sign In/i }));
 
       await waitFor(() => {
+        expect(screen.getByText(/Awaiting Admin Approval/i)).toBeInTheDocument();
+      });
+      expect(screen.queryByText(/TA Bridals Song Library/i)).not.toBeInTheDocument();
+
+      // Admin approves the existing account -> clicking Check Approval Status unlocks portal
+      await approveClient(signup.client!.id);
+      fireEvent.click(screen.getByRole("button", { name: /Check Approval Status/i }));
+
+      await waitFor(() => {
         expect(screen.getByText(/TA Bridals Song Library/i)).toBeInTheDocument();
       });
+
+      // Rejected client cannot access the portal
+      await rejectClient(signup.client!.id, "Booking cancelled");
+      await clientSignOut();
+      await clientLogin("returning@example.com", "ReturnPass123");
+      const restoredRejected = await restoreClientSession();
+      expect(restoredRejected?.approvalStatus).toBe("rejected");
     });
   });
 

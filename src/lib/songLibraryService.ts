@@ -556,7 +556,7 @@ async function fetchOrRecoverClientProfile(authUser: {
         full_name: fullName,
         partner_name: authUser.user_metadata?.["partner_name"] || null,
         wedding_date: authUser.user_metadata?.["wedding_date"] || null,
-        approval_status: "approved",
+        approval_status: "pending",
       },
       { onConflict: "id", ignoreDuplicates: true },
     );
@@ -977,7 +977,7 @@ export async function clientSignUp({
       email: trimmedEmail,
       phone: normalizedPhone || undefined,
       weddingDate: weddingDate || undefined,
-      approvalStatus: "approved",
+      approvalStatus: "pending",
       assignedLibraryId: null,
       assignedLibraryIds: [],
       assignedLibraryNames: [],
@@ -1037,7 +1037,7 @@ export async function clientSignUp({
           full_name: trimmedName,
           partner_name: partnerName?.trim() || null,
           wedding_date: weddingDate || null,
-          approval_status: "approved",
+          approval_status: "pending",
         },
         { onConflict: "id", ignoreDuplicates: true },
       );
@@ -1061,7 +1061,7 @@ export async function clientSignUp({
       email: trimmedEmail,
       phone: normalizedPhone || undefined,
       weddingDate: weddingDate || undefined,
-      approvalStatus: "approved",
+      approvalStatus: "pending",
       assignedLibraryId: null,
       createdAt: new Date().toISOString(),
     };

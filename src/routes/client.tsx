@@ -233,11 +233,13 @@ function ClientRouteComponent() {
         setMode("login");
         setLoginEmail(signupEmail.trim());
         setSuccessNotice(
-          "Account created! Please check your email inbox to confirm your address, then sign in below.",
+          "Your account has been created successfully. Please wait for Admin approval before accessing the Client Portal.",
         );
       } else {
         setSession(res.client);
-        setSuccessNotice("Welcome to TA Bridals! Your wedding song portal is ready.");
+        setSuccessNotice(
+          "Your account has been created successfully. Please wait for Admin approval before accessing the Client Portal.",
+        );
       }
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "Failed to create account.");
@@ -346,9 +348,9 @@ function ClientRouteComponent() {
     }
   }, []);
 
-  // Load shared song library, custom song requests & existing selections when client is signed in
+  // Load shared song library, custom song requests & existing selections ONLY when client is approved
   useEffect(() => {
-    if (session && session.approvalStatus !== "rejected") {
+    if (session?.approvalStatus === "approved") {
       void loadClientPortalData(session.id);
     }
   }, [session?.approvalStatus, session?.id, loadClientPortalData]);
@@ -627,6 +629,87 @@ function ClientRouteComponent() {
     );
   }
 
+  // SCREEN 1: Client is logged in and status is PENDING
+  if (session && session.approvalStatus === "pending") {
+    return (
+      <div className="studio-app min-h-screen bg-[#0b0a0c] text-[#f7f0ee] flex flex-col">
+        <DemoDataBanner />
+        <main className="flex-1 flex items-center justify-center px-4 py-12">
+          <div className="w-full max-w-lg rounded-2xl border border-amber-500/30 bg-[#151317] p-8 shadow-xl">
+            <div className="flex items-center justify-between border-b border-[#30282e] pb-5">
+              <div className="flex items-center gap-2">
+                <div className="flex size-9 items-center justify-center rounded-xl bg-amber-100 text-amber-800">
+                  <Clock3 className="size-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold tracking-wide text-[#f7f0ee] uppercase">
+                    TA Bridals
+                  </h2>
+                  <p className="text-[11px] text-[#82767d]">Client Song Library</p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+                <Clock3 className="size-3" />
+                Pending Approval
+              </span>
+            </div>
+
+            <div className="mt-6">
+              <h1 className="font-serif text-2xl font-normal text-[#f7f0ee]">
+                Awaiting Admin Approval
+              </h1>
+              <p className="mt-2 text-sm text-[#b8adb2] leading-relaxed">
+                {successNotice ||
+                  "Your account is currently pending Admin approval. Please wait for Admin approval before accessing the Client Portal."}
+              </p>
+
+              <div className="mt-5 rounded-xl border border-[#30282e] bg-[#1b181d] p-4 space-y-2 text-xs">
+                <div className="flex justify-between py-1 border-b border-[#30282e]/60">
+                  <span className="text-[#82767d]">Registered Email:</span>
+                  <span className="font-medium text-[#f7f0ee]">{session.email}</span>
+                </div>
+                {session.fullName && (
+                  <div className="flex justify-between py-1 border-b border-[#30282e]/60">
+                    <span className="text-[#82767d]">Client Name:</span>
+                    <span className="font-medium text-[#f7f0ee]">
+                      {session.fullName}
+                      {session.partnerName ? ` & ${session.partnerName}` : ""}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between py-1">
+                  <span className="text-[#82767d]">Status:</span>
+                  <span className="font-semibold text-amber-400">Awaiting Admin Review</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+              <Button
+                type="button"
+                onClick={() => void handleRefreshStatus()}
+                disabled={checkingStatus}
+                className="bg-[#762d40] hover:bg-[#c56c7d] text-white border border-[#c56c7d]/40"
+              >
+                <RefreshCw className={`size-3.5 mr-1.5 ${checkingStatus ? "animate-spin" : ""}`} />
+                {checkingStatus ? "Checking Status..." : "Check Approval Status"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleSignOut}
+                className="border-[#30282e] text-[#b8adb2]"
+              >
+                <LogOut className="size-3.5 mr-1.5" />
+                Sign Out
+              </Button>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   // SCREEN 2: Client is logged in and status is REJECTED
   if (session && session.approvalStatus === "rejected") {
     return (
@@ -691,8 +774,8 @@ function ClientRouteComponent() {
     );
   }
 
-  // SCREEN 3: Authenticated Client Portal (Direct Access, No Admin Approval Gate)
-  if (session && session.approvalStatus !== "rejected") {
+  // SCREEN 3: Authenticated & Approved Client Portal
+  if (session && session.approvalStatus === "approved") {
     return (
       <div className="studio-app min-h-screen bg-[#0b0a0c] text-[#f7f0ee] flex flex-col">
         <DemoDataBanner />
