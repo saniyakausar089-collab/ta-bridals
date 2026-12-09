@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { ExternalLink, LoaderCircle, Music2, Search } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ExternalLink, LoaderCircle, Music2, RefreshCw, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   fetchTeamClientSongSelections,
@@ -14,21 +15,24 @@ export function TeamSongLibraryView() {
   const [query, setQuery] = useState("");
   const [purposeFilter, setPurposeFilter] = useState<string>("all");
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadSelections = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
       setLoading(true);
-      const res = await fetchTeamClientSongSelections();
-      if (!active) return;
-      setItems(res.items);
-      setError(res.error || "");
-      setLoading(false);
     }
-    void load();
-    return () => {
-      active = false;
-    };
+    const res = await fetchTeamClientSongSelections();
+    setItems(res.items);
+    setError(res.error || "");
+    setLoading(false);
+    setRefreshing(false);
   }, []);
+
+  useEffect(() => {
+    void loadSelections(false);
+  }, [loadSelections]);
 
   const groupedByClient = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -90,6 +94,17 @@ export function TeamSongLibraryView() {
           <span>Client-Selected Wedding Songs (Read-Only)</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={refreshing}
+            onClick={() => void loadSelections(true)}
+            className="h-9 border-[#30282e] bg-[#0b0a0c] text-xs !text-[#e7a0ad] hover:bg-[#1b181d]"
+          >
+            <RefreshCw className={`mr-1.5 size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
           <select
             aria-label="Filter by purpose"
             value={purposeFilter}

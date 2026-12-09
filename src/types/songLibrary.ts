@@ -29,7 +29,14 @@ export const WEDDING_EVENT_GROUPS = [
 
 export type WeddingEventGroup = (typeof WEDDING_EVENT_GROUPS)[number];
 
-export const SELECTION_PURPOSES = ["Wedding Event", "DVD", "Edited Videos"] as const;
+export const SELECTION_PURPOSES = [
+  "Wedding Event",
+  "DVD",
+  "Edited Videos",
+  "Reels",
+  "Highlight",
+  "Teaser",
+] as const;
 export type SelectionPurpose = (typeof SELECTION_PURPOSES)[number];
 
 export type ClientApprovalStatus = "pending" | "approved" | "rejected";

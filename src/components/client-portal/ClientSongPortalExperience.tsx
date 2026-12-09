@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
 import {
+  ArrowLeft,
+  ArrowUpRight,
   CheckCircle2,
   Disc3,
   ExternalLink,
@@ -44,6 +46,23 @@ function formatSeconds(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+
+const CATEGORY_GRADIENTS = [
+  "from-[#4a1c2a] via-[#261219] to-[#100d10]",
+  "from-[#3d2b18] via-[#221712] to-[#100d10]",
+  "from-[#1f3329] via-[#131d19] to-[#100d10]",
+  "from-[#331c3d] via-[#1c1222] to-[#100d10]",
+  "from-[#3b2029] via-[#201319] to-[#100d10]",
+  "from-[#262b3d] via-[#161822] to-[#100d10]",
+] as const;
+
+function getCategoryGradient(category: string): string {
+  let hash = 0;
+  for (let i = 0; i < category.length; i++) {
+    hash = (hash * 31 + category.charCodeAt(i)) >>> 0;
+  }
+  return CATEGORY_GRADIENTS[hash % CATEGORY_GRADIENTS.length] ?? CATEGORY_GRADIENTS[0];
 }
 
 export interface ClientSongPortalExperienceProps {
@@ -133,6 +152,7 @@ export function ClientSongPortalExperience({
   const [activeTab, setActiveTab] = useState<PortalTab>("home");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<string>("all");
+  const [subcategoryChip, setSubcategoryChip] = useState<string>("all");
   const [languageFilter, setLanguageFilter] = useState<string>("all");
   const [moodFilter, setMoodFilter] = useState<string>("all");
   const [selectedPurposeFilter, setSelectedPurposeFilter] = useState<string>("all");
@@ -270,6 +290,72 @@ export function ClientSongPortalExperience({
     }
     return counts;
   }, [libraryFilteredSongs]);
+
+  const categoryThumbnails = useMemo(() => {
+    const thumbs = new Map<string, string>();
+    for (const s of libraryFilteredSongs) {
+      if (s.thumbnailUrl && !thumbs.has(s.eventGroup)) {
+        thumbs.set(s.eventGroup, s.thumbnailUrl);
+      }
+    }
+    return thumbs;
+  }, [libraryFilteredSongs]);
+
+  const orderedCategoriesWithSongs = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Array<{ name: string; count: number; thumbnailUrl?: string }> = [];
+
+    for (const grp of WEDDING_EVENT_GROUPS) {
+      const count = categoryCounts.get(grp) ?? 0;
+      if (count > 0) {
+        seen.add(grp);
+        const thumb = categoryThumbnails.get(grp);
+        list.push(thumb ? { name: grp, count, thumbnailUrl: thumb } : { name: grp, count });
+      }
+    }
+    for (const [grp, count] of categoryCounts.entries()) {
+      if (!seen.has(grp) && count > 0) {
+        const thumb = categoryThumbnails.get(grp);
+        list.push(thumb ? { name: grp, count, thumbnailUrl: thumb } : { name: grp, count });
+      }
+    }
+    return list;
+  }, [categoryCounts, categoryThumbnails]);
+
+  const categoryBaseSongs = useMemo(() => {
+    if (activeCategory === "all") return libraryFilteredSongs;
+    return libraryFilteredSongs.filter((s) => s.eventGroup === activeCategory);
+  }, [libraryFilteredSongs, activeCategory]);
+
+  const categorySubcategoryChips = useMemo(() => {
+    if (activeCategory === "all") return [];
+    const chipCounts = new Map<string, number>();
+    for (const s of categoryBaseSongs) {
+      const tokens = new Set<string>();
+      if (s.mood && s.mood.trim()) tokens.add(s.mood.trim());
+      if (s.language && s.language.trim()) tokens.add(s.language.trim());
+      for (const t of s.tags || []) {
+        if (t && t.trim()) tokens.add(t.trim());
+      }
+      for (const token of tokens) {
+        chipCounts.set(token, (chipCounts.get(token) ?? 0) + 1);
+      }
+    }
+    return Array.from(chipCounts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([label, count]) => ({ label, count }));
+  }, [activeCategory, categoryBaseSongs]);
+
+  const categoryDetailSongs = useMemo(() => {
+    if (subcategoryChip === "all") return filteredSongs;
+    const chipLower = subcategoryChip.toLowerCase();
+    return filteredSongs.filter((s) => {
+      const moodMatch = (s.mood || "").trim().toLowerCase() === chipLower;
+      const langMatch = (s.language || "").trim().toLowerCase() === chipLower;
+      const tagMatch = (s.tags || []).some((t) => t.trim().toLowerCase() === chipLower);
+      return moodMatch || langMatch || tagMatch;
+    });
+  }, [filteredSongs, subcategoryChip]);
 
   const totalSelectedCount = effectiveSelections.length + customSongRequests.length;
 
@@ -707,6 +793,246 @@ export function ClientSongPortalExperience({
     );
   }
 
+  function openCategoryDetail(cat: string) {
+    setActiveCategory(cat);
+    setSubcategoryChip("all");
+    setActiveTab("categories");
+  }
+
+  function renderCategoryCard(cat: { name: string; count: number; thumbnailUrl?: string }) {
+    return (
+      <button
+        key={cat.name}
+        type="button"
+        onClick={() => openCategoryDetail(cat.name)}
+        className="group flex flex-col overflow-hidden rounded-2xl border border-[#30282e] bg-[#151317] p-2.5 text-left transition-all duration-300 hover:-translate-y-1 hover:border-[#c56c7d]/70 hover:bg-[#1b171d] hover:shadow-[0_14px_34px_rgba(197,108,125,0.2)]"
+      >
+        <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[#100d10]">
+          {cat.thumbnailUrl ? (
+            <img
+              src={cat.thumbnailUrl}
+              alt={cat.name}
+              className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            />
+          ) : (
+            <div
+              className={`flex h-full w-full items-center justify-center bg-gradient-to-br ${getCategoryGradient(cat.name)}`}
+            >
+              <div className="flex size-16 items-center justify-center rounded-2xl border border-white/10 bg-black/25 backdrop-blur-xs transition-transform duration-300 group-hover:scale-110">
+                <Music2 className="size-8 text-[#e7a0ad]/80" />
+              </div>
+            </div>
+          )}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/55 via-transparent to-transparent opacity-70 transition-opacity group-hover:opacity-90" />
+        </div>
+
+        <div className="mt-3 flex items-end justify-between gap-2 px-1 pb-1">
+          <div className="min-w-0">
+            <p className="truncate font-serif text-base font-medium text-[#f7f0ee] group-hover:text-white">
+              {cat.name}
+            </p>
+            <p className="mt-0.5 text-[11px] font-medium text-[#82767d]">
+              {cat.count} {cat.count === 1 ? "Song" : "Songs"}
+            </p>
+          </div>
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-[#30282e] bg-[#100d10] text-[#b8adb2] transition-all duration-200 group-hover:border-[#c56c7d]/60 group-hover:bg-[#762d40] group-hover:text-white">
+            <ArrowUpRight className="size-3.5" />
+          </span>
+        </div>
+      </button>
+    );
+  }
+
+  function renderCategoryDetailRow(song: SongItem, index: number) {
+    const songSelections = effectiveSelections.filter((s) => s.songId === song.id);
+    const isSelectedAnywhere = songSelections.length > 0;
+    const isPlayingThis = playingSongId === song.id && isAudioPlaying;
+    const target = cardTargets[song.id] || {};
+    const chosenEvent =
+      target.eventGroup ||
+      (activeCategory !== "all" ? (activeCategory as WeddingEventGroup) : song.eventGroup);
+    const chosenPurpose: SelectionPurpose = target.purpose || "Wedding Event";
+    const isExactSelected = songSelections.some(
+      (s) => s.eventGroup === chosenEvent && s.purpose === chosenPurpose,
+    );
+
+    const handleAddClick = () => {
+      if (onAddSelection) {
+        onAddSelection(song.id, chosenEvent, chosenPurpose);
+      } else {
+        onToggleSongSelect(song.id);
+      }
+    };
+
+    return (
+      <div
+        key={song.id}
+        className={`grid grid-cols-1 items-center gap-3 px-4 py-3.5 transition-colors md:grid-cols-[36px_minmax(220px,1.5fr)_minmax(110px,0.8fr)_70px_44px_minmax(130px,0.85fr)_minmax(140px,0.9fr)_148px] ${
+          isSelectedAnywhere
+            ? "bg-[#23141a]/55 hover:bg-[#2a171f]/70"
+            : "hover:bg-[#1b171d]/80"
+        }`}
+      >
+        {/* Serial Number */}
+        <div className="hidden text-xs font-medium text-[#82767d] md:block">{index + 1}</div>
+
+        {/* Song Thumbnail + Title + Artist */}
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="w-5 shrink-0 text-xs font-medium text-[#82767d] md:hidden">
+            {index + 1}.
+          </span>
+          {song.thumbnailUrl ? (
+            <img
+              src={song.thumbnailUrl}
+              alt={song.title}
+              className="size-11 shrink-0 rounded-xl object-cover"
+            />
+          ) : (
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#2a1720] to-[#100d10] text-[#e7a0ad]">
+              <Disc3 className={`size-5 ${isPlayingThis ? "animate-spin" : ""}`} />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-serif text-sm font-medium text-[#f7f0ee]">{song.title}</p>
+            <p className="truncate text-xs text-[#b8adb2]">{song.artist || "Studio Curated"}</p>
+            {isSelectedAnywhere && (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {songSelections.map((sel) => (
+                  <span
+                    key={`${sel.songId}-${sel.eventGroup}-${sel.purpose}`}
+                    className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200"
+                  >
+                    <CheckCircle2 className="size-2.5" />
+                    {sel.eventGroup} · {sel.purpose}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Existing Category / Subcategory */}
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="rounded-full border border-[#30282e] bg-[#100d10] px-2 py-0.5 text-[10px] text-[#d9b98c]">
+            {song.mood || song.eventGroup}
+          </span>
+          {song.language && (
+            <span className="rounded-full border border-[#30282e] bg-[#100d10] px-2 py-0.5 text-[10px] text-[#b8adb2]">
+              {song.language}
+            </span>
+          )}
+        </div>
+
+        {/* Duration */}
+        <div className="text-xs text-[#82767d]">
+          {song.durationFormatted && song.durationFormatted !== "0:00"
+            ? song.durationFormatted
+            : "—"}
+        </div>
+
+        {/* Play Button */}
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              if (song.youtubeVideoId && !song.audioFileName) {
+                onOpenYouTube(song.youtubeVideoId);
+              } else {
+                onTogglePlay(song);
+              }
+            }}
+            aria-label={isPlayingThis ? `Pause ${song.title}` : `Play ${song.title}`}
+            className="flex size-9 items-center justify-center rounded-full bg-[#c56c7d] text-[#0b0a0c] shadow-sm transition-transform hover:scale-105 hover:bg-[#e7a0ad]"
+          >
+            {isPlayingThis ? <Pause className="size-4" /> : <Play className="ml-0.5 size-4" />}
+          </button>
+        </div>
+
+        {/* Dropdown A — Video / Output Type */}
+        <div>
+          {onAddSelection ? (
+            <select
+              aria-label={`Purpose for ${song.title}`}
+              value={chosenPurpose}
+              onChange={(e) =>
+                setCardTargets((prev) => ({
+                  ...prev,
+                  [song.id]: {
+                    ...prev[song.id],
+                    purpose: e.target.value as SelectionPurpose,
+                  },
+                }))
+              }
+              className="h-8 w-full rounded-md border border-[#30282e] bg-[#0b0a0c] px-2 text-[11px] text-[#d9b98c]"
+            >
+              {SELECTION_PURPOSES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="text-[11px] text-[#82767d]">Wedding Event</span>
+          )}
+        </div>
+
+        {/* Dropdown B — Wedding Event / Event Category */}
+        <div>
+          {onAddSelection ? (
+            <select
+              aria-label={`Event for ${song.title}`}
+              value={chosenEvent}
+              onChange={(e) =>
+                setCardTargets((prev) => ({
+                  ...prev,
+                  [song.id]: {
+                    ...prev[song.id],
+                    eventGroup: e.target.value as WeddingEventGroup,
+                  },
+                }))
+              }
+              className="h-8 w-full rounded-md border border-[#30282e] bg-[#0b0a0c] px-2 text-[11px] text-[#f7f0ee]"
+            >
+              {WEDDING_EVENT_GROUPS.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="text-[11px] text-[#b8adb2]">{song.eventGroup}</span>
+          )}
+        </div>
+
+        {/* Save / Add to My Selection */}
+        <div>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleAddClick}
+            className={
+              isExactSelected
+                ? "h-8 w-full border border-emerald-500/40 bg-emerald-600/20 text-[11px] !text-emerald-200 hover:bg-emerald-600/30"
+                : "h-8 w-full bg-[#c56c7d] text-[11px] font-semibold !text-[#0b0a0c] hover:bg-[#e7a0ad]"
+            }
+          >
+            {isExactSelected ? (
+              <>
+                <CheckCircle2 className="mr-1 size-3.5" />
+                Saved
+              </>
+            ) : (
+              <>
+                <Heart className="mr-1 size-3.5" />
+                Add to My Selection
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
   function renderFilterBar() {
     return (
       <div className="space-y-3 rounded-2xl border border-[#30282e] bg-[#151317] p-4">
@@ -1075,25 +1401,8 @@ export function ClientSongPortalExperience({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6">
-                  {WEDDING_EVENT_GROUPS.filter((g) => (categoryCounts.get(g) ?? 0) > 0)
-                    .slice(0, 6)
-                    .map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => {
-                          setActiveCategory(cat);
-                          setActiveTab("categories");
-                        }}
-                        className="rounded-xl border border-[#30282e] bg-[#151317] p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[#c56c7d]/60 hover:bg-[#1c181e] hover:shadow-[0_0_20px_rgba(197,108,125,0.16)]"
-                      >
-                        <p className="truncate font-serif text-sm text-[#f7f0ee]">{cat}</p>
-                        <p className="mt-1 text-[11px] text-[#82767d]">
-                          {categoryCounts.get(cat) ?? 0} song(s)
-                        </p>
-                      </button>
-                    ))}
+                <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                  {orderedCategoriesWithSongs.slice(0, 6).map(renderCategoryCard)}
                 </div>
               </section>
 
@@ -1127,9 +1436,9 @@ export function ClientSongPortalExperience({
         </div>
       )}
 
-      {/* 2. SONG CATEGORIES */}
+      {/* 2. SONG CATEGORIES & CATEGORY DETAIL PAGE */}
       {activeTab === "categories" && (
-        <div className="space-y-4">
+        <div className="space-y-5">
           {librariesError && (
             <div
               role="alert"
@@ -1139,56 +1448,229 @@ export function ClientSongPortalExperience({
             </div>
           )}
 
-          {activeLibraries.length > 0 && (
-            <div className="space-y-2 rounded-2xl border border-[#30282e] bg-[#151317] p-3.5">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#d9b98c]">
-                Admin Music Libraries
-              </p>
-              <div className="flex flex-wrap gap-2">
+          {activeCategory !== "all" ? (
+            /* CATEGORY DETAIL PAGE */
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-[#30282e] bg-gradient-to-br from-[#23141a] via-[#151317] to-[#100d10] p-5 sm:p-6">
                 <button
                   type="button"
-                  onClick={() => onSelectLibraryFilter("all")}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-medium transition-all duration-200 ${
-                    selectedLibraryFilter === "all"
-                      ? "border border-[#c56c7d]/50 bg-[#762d40] !text-[#f7f0ee] shadow-[0_0_16px_rgba(197,108,125,0.22)]"
-                      : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:border-[#c56c7d]/50 hover:bg-[#1b181d] hover:text-[#f7f0ee]"
-                  }`}
+                  onClick={() => {
+                    setActiveCategory("all");
+                    setSubcategoryChip("all");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#30282e] bg-[#100d10] px-3 py-1 text-xs font-medium text-[#b8adb2] transition-colors hover:border-[#c56c7d]/60 hover:text-[#f7f0ee]"
                 >
-                  All Libraries ({songs.length})
+                  <ArrowLeft className="size-3.5" />
+                  Back to Categories
                 </button>
-                {activeLibraries.map((lib) => (
+
+                <div className="mt-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[#d9b98c]">
+                      Category Song Collection
+                    </p>
+                    <h2 className="mt-1 font-serif text-2xl font-normal uppercase tracking-wide text-[#f7f0ee] sm:text-3xl">
+                      {activeCategory}
+                    </h2>
+                  </div>
+                  <span className="rounded-full border border-[#c56c7d]/40 bg-[#762d40]/30 px-3.5 py-1 text-xs font-medium text-[#e7a0ad]">
+                    {categoryBaseSongs.length}{" "}
+                    {categoryBaseSongs.length === 1 ? "Song" : "Songs"}
+                  </span>
+                </div>
+
+                {/* Horizontal Scrollable Subcategory / Metadata Filter Chips */}
+                <div className="mt-4 flex items-center gap-2 overflow-x-auto pb-1">
                   <button
-                    key={lib.id}
                     type="button"
-                    onClick={() => onSelectLibraryFilter(lib.id)}
-                    className={`rounded-xl px-3.5 py-2 text-xs font-medium transition-all duration-200 ${
-                      selectedLibraryFilter === lib.id
-                        ? "border border-[#c56c7d]/50 bg-[#762d40] !text-[#f7f0ee] shadow-[0_0_16px_rgba(197,108,125,0.22)]"
-                        : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:border-[#c56c7d]/50 hover:bg-[#1b181d] hover:text-[#f7f0ee]"
+                    onClick={() => setSubcategoryChip("all")}
+                    className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                      subcategoryChip === "all"
+                        ? "bg-[#c56c7d] text-[#0b0a0c]"
+                        : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:text-[#f7f0ee]"
                     }`}
                   >
-                    {lib.name} ({lib.songCount})
+                    {activeCategory} {categoryBaseSongs.length}
                   </button>
-                ))}
+                  {categorySubcategoryChips.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => setSubcategoryChip(chip.label)}
+                      className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                        subcategoryChip === chip.label
+                          ? "bg-[#c56c7d] text-[#0b0a0c]"
+                          : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:text-[#f7f0ee]"
+                      }`}
+                    >
+                      {chip.label} {chip.count}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
 
-          {renderFilterBar()}
+              {/* Search & Filter Controls */}
+              <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#30282e] bg-[#151317] p-4">
+                <div className="relative min-w-[220px] flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[#82767d]" />
+                  <Input
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={`Search in ${activeCategory}...`}
+                    className="border-[#30282e] bg-[#0b0a0c] pl-9 text-xs text-[#f7f0ee]"
+                  />
+                </div>
+                {availableLanguages.length > 0 && (
+                  <select
+                    aria-label="Filter by language"
+                    value={languageFilter}
+                    onChange={(e) => setLanguageFilter(e.target.value)}
+                    className="h-9 rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#f7f0ee]"
+                  >
+                    <option value="all">All Languages</option>
+                    {availableLanguages.map((lang) => (
+                      <option key={lang} value={lang}>
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {availableMoods.length > 0 && (
+                  <select
+                    aria-label="Filter by mood"
+                    value={moodFilter}
+                    onChange={(e) => setMoodFilter(e.target.value)}
+                    className="h-9 rounded-md border border-[#30282e] bg-[#0b0a0c] px-3 text-xs text-[#f7f0ee]"
+                  >
+                    <option value="all">All Moods</option>
+                    {availableMoods.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
 
-          {loadingSongs ? (
-            <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
-              Loading songs...
-            </div>
-          ) : filteredSongs.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
-              {activeLibraryObj
-                ? `No songs found in "${activeLibraryObj.name}" matching your filters.`
-                : "No songs found matching your filters."}
+              {/* Professional Song List Table */}
+              {loadingSongs ? (
+                <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
+                  Loading songs...
+                </div>
+              ) : categoryDetailSongs.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
+                  No songs found in {activeCategory} matching your filters.
+                </div>
+              ) : (
+                <div className="overflow-hidden rounded-2xl border border-[#30282e] bg-[#151317]">
+                  <div className="hidden grid-cols-[36px_minmax(220px,1.5fr)_minmax(110px,0.8fr)_70px_44px_minmax(130px,0.85fr)_minmax(140px,0.9fr)_148px] items-center gap-3 border-b border-[#30282e] bg-[#100d10] px-4 py-3 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#82767d] md:grid">
+                    <span>#</span>
+                    <span>Song</span>
+                    <span>Category / Vibe</span>
+                    <span>Duration</span>
+                    <span>Play</span>
+                    <span>Video / Output</span>
+                    <span>Wedding Event</span>
+                    <span>Save</span>
+                  </div>
+                  <div className="divide-y divide-[#242026]">
+                    {categoryDetailSongs.map((song, idx) => renderCategoryDetailRow(song, idx))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredSongs.map(renderSongCard)}
+            /* CATEGORY HOMEPAGE GRID + LIBRARIES */
+            <div className="space-y-5">
+              {activeLibraries.length > 0 && (
+                <div className="space-y-2 rounded-2xl border border-[#30282e] bg-[#151317] p-3.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#d9b98c]">
+                    Admin Music Libraries
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onSelectLibraryFilter("all")}
+                      className={`rounded-xl px-3.5 py-2 text-xs font-medium transition-all duration-200 ${
+                        selectedLibraryFilter === "all"
+                          ? "border border-[#c56c7d]/50 bg-[#762d40] !text-[#f7f0ee] shadow-[0_0_16px_rgba(197,108,125,0.22)]"
+                          : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:border-[#c56c7d]/50 hover:bg-[#1b181d] hover:text-[#f7f0ee]"
+                      }`}
+                    >
+                      All Libraries ({songs.length})
+                    </button>
+                    {activeLibraries.map((lib) => (
+                      <button
+                        key={lib.id}
+                        type="button"
+                        onClick={() => onSelectLibraryFilter(lib.id)}
+                        className={`rounded-xl px-3.5 py-2 text-xs font-medium transition-all duration-200 ${
+                          selectedLibraryFilter === lib.id
+                            ? "border border-[#c56c7d]/50 bg-[#762d40] !text-[#f7f0ee] shadow-[0_0_16px_rgba(197,108,125,0.22)]"
+                            : "border border-[#30282e] bg-[#100d10] text-[#b8adb2] hover:border-[#c56c7d]/50 hover:bg-[#1b181d] hover:text-[#f7f0ee]"
+                        }`}
+                      >
+                        {lib.name} ({lib.songCount})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {renderFilterBar()}
+
+              <section className="space-y-3">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
+                    Curated Collections
+                  </p>
+                  <h3 className="font-serif text-xl text-[#f7f0ee]">
+                    Browse All Categories ({orderedCategoriesWithSongs.length})
+                  </h3>
+                </div>
+
+                {loadingSongs ? (
+                  <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
+                    Loading categories...
+                  </div>
+                ) : orderedCategoriesWithSongs.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
+                    No categories with songs found yet.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                    {orderedCategoriesWithSongs.map(renderCategoryCard)}
+                  </div>
+                )}
+              </section>
+
+              {(selectedLibraryFilter !== "all" ||
+                searchQuery.trim() ||
+                languageFilter !== "all" ||
+                moodFilter !== "all") && (
+                <section className="space-y-3">
+                  <h3 className="font-serif text-xl text-[#f7f0ee]">
+                    {activeLibraryObj
+                      ? `${activeLibraryObj.name} Songs (${filteredSongs.length})`
+                      : `Matching Songs (${filteredSongs.length})`}
+                  </h3>
+                  {loadingSongs ? (
+                    <div className="rounded-2xl border border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
+                      Loading songs...
+                    </div>
+                  ) : filteredSongs.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-[#30282e] bg-[#151317] p-8 text-center text-xs text-[#82767d]">
+                      {activeLibraryObj
+                        ? `No songs found in "${activeLibraryObj.name}" matching your filters.`
+                        : "No songs found matching your filters."}
+                    </div>
+                  ) : (
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {filteredSongs.map(renderSongCard)}
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
           )}
         </div>

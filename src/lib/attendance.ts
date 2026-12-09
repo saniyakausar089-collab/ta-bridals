@@ -704,6 +704,100 @@ function writeLocalStudioWorkers(workers: StudioWorker[]) {
   }
 }
 
+async function fetchRegisteredOfflineProfiles(params: {
+  isAdmin: boolean;
+  userId?: string | null;
+  email?: string | null;
+}): Promise<StudioWorker[]> {
+  try {
+    const profilesQuery = params.isAdmin
+      ? supabase.from("profiles").select("*").eq("approval_status", "approved")
+      : params.userId
+        ? supabase
+            .from("profiles")
+            .select("*")
+            .eq("user_id", params.userId)
+            .eq("approval_status", "approved")
+        : null;
+
+    if (!profilesQuery) return [];
+
+    const rolesQuery = params.isAdmin
+      ? supabase.from("user_roles").select("user_id, role")
+      : params.userId
+        ? supabase.from("user_roles").select("user_id, role").eq("user_id", params.userId)
+        : null;
+
+    const [profilesRes, rolesRes] = await Promise.all([
+      profilesQuery,
+      rolesQuery ?? Promise.resolve({ data: [], error: null }),
+    ]);
+
+    if (profilesRes.error || !Array.isArray(profilesRes.data)) return [];
+
+    const rolesByUser = new Map<string, string[]>();
+    for (const r of rolesRes.data ?? []) {
+      const uid = (r as any).user_id as string | undefined;
+      const role = (r as any).role as string | undefined;
+      if (!uid || !role) continue;
+      const list = rolesByUser.get(uid) ?? [];
+      list.push(role);
+      rolesByUser.set(uid, list);
+    }
+
+    const workers: StudioWorker[] = [];
+    for (const p of profilesRes.data as any[]) {
+      const uid = p.user_id as string | undefined;
+      if (!uid) continue;
+      const userRoles = rolesByUser.get(uid) ?? [];
+      if (userRoles.includes("admin") || userRoles.includes("client")) continue;
+      if (rolesByUser.size > 0 && !userRoles.includes("team_member")) continue;
+
+      const emailLower = (params.email ?? "").toLowerCase();
+      if (
+        !params.isAdmin &&
+        uid !== params.userId &&
+        (!emailLower || String(p.email ?? "").toLowerCase() !== emailLower)
+      ) {
+        continue;
+      }
+
+      workers.push({
+        id: uid,
+        user_id: uid,
+        full_name: p.display_name || String(p.email ?? "").split("@")[0] || "Offline Team Member",
+        role: p.studio_role || "Editor / Designer",
+        email: p.email ?? null,
+        phone: p.phone_number ?? null,
+        status: "active",
+        created_at: p.created_at || new Date().toISOString(),
+        updated_at: p.updated_at || new Date().toISOString(),
+      });
+    }
+
+    return workers;
+  } catch {
+    return [];
+  }
+}
+
+function mergeStudioWorkers(primary: StudioWorker[], registered: StudioWorker[]): StudioWorker[] {
+  const merged = [...primary];
+  for (const reg of registered) {
+    const regEmail = (reg.email ?? "").trim().toLowerCase();
+    const exists = merged.some(
+      (w) =>
+        w.id === reg.id ||
+        (w.user_id && w.user_id === reg.user_id) ||
+        (regEmail && w.email && w.email.trim().toLowerCase() === regEmail),
+    );
+    if (!exists) {
+      merged.push(reg);
+    }
+  }
+  return merged.sort((a, b) => a.full_name.localeCompare(b.full_name));
+}
+
 /**
  * Fetches registered Studio / Offline Workers (separate from Team Overview shoot crew).
  * Never auto-imports shoot crew from `team_members`.
@@ -714,17 +808,23 @@ export async function fetchStudioWorkers(params: {
   email?: string | null;
 }): Promise<{ data: StudioWorker[]; error: string | null }> {
   try {
-    const { data, error } = await (supabase.from("studio_workers" as any) as any)
-      .select("*")
-      .order("full_name", { ascending: true });
+    const [workersRes, registeredProfiles] = await Promise.all([
+      (supabase.from("studio_workers" as any) as any)
+        .select("*")
+        .order("full_name", { ascending: true }),
+      fetchRegisteredOfflineProfiles(params),
+    ]);
+
+    const { data, error } = workersRes;
 
     if (error) {
       if (isMissingAttendanceTableError(error)) {
         const local = readLocalStudioWorkers();
-        if (params.isAdmin) return { data: local, error: null };
+        const combined = mergeStudioWorkers(local, registeredProfiles);
+        if (params.isAdmin) return { data: combined, error: null };
         const emailLower = (params.email ?? "").toLowerCase();
         return {
-          data: local.filter(
+          data: combined.filter(
             (w) =>
               (params.userId && w.user_id === params.userId) ||
               (emailLower && w.email?.toLowerCase() === emailLower),
@@ -732,10 +832,13 @@ export async function fetchStudioWorkers(params: {
           error: null,
         };
       }
-      return { data: [], error: error.message || "Unable to load studio workers." };
+      return {
+        data: registeredProfiles,
+        error: registeredProfiles.length > 0 ? null : error.message || "Unable to load studio workers.",
+      };
     }
 
-    const list = (data ?? []) as StudioWorker[];
+    const list = mergeStudioWorkers((data ?? []) as StudioWorker[], registeredProfiles);
     if (params.isAdmin) return { data: list, error: null };
     const emailLower = (params.email ?? "").toLowerCase();
     return {

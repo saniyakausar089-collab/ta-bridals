@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
-import { StudioAttendanceSection } from "@/components/StudioAttendanceSection";
+import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  buildForwardAttendanceMonths,
+  StudioAttendanceSection,
+} from "@/components/StudioAttendanceSection";
 import {
   adminMarkStudioWorkerAttendance,
   adminSaveStudioWorker,
@@ -136,42 +139,86 @@ describe("Studio Attendance Separation & Permissions", () => {
     expect(dup.error).toMatch(/already exists/i);
   });
 
-  it("renders Admin Studio Attendance with full management controls", () => {
+  it("renders Admin person-wise, month-wise Attendance sheet with single-tick Present marking and no timing controls", () => {
+    const onAdminMarkAttendance = vi.fn(async () => ({}));
+    const onAdminDeleteAttendance = vi.fn(async () => ({}));
+
+    const decemberRecords: AttendanceRecord[] = [
+      { ...sampleRecords[0], attendance_date: "2026-12-01", status: "Present" },
+      { ...sampleRecords[0], id: "att-sw-3", attendance_date: "2026-12-02", status: "Absent" },
+      { ...sampleRecords[1], attendance_date: "2026-12-01", status: "Present" },
+    ];
+
     render(
       <StudioAttendanceSection
         isAdmin={true}
         studioWorkers={sampleStudioWorkers}
         currentStudioWorker={null}
-        records={sampleRecords}
-        onAdminMarkAttendance={async () => ({})}
-        onAdminDeleteAttendance={async () => ({})}
+        records={decemberRecords}
+        onAdminMarkAttendance={onAdminMarkAttendance}
+        onAdminDeleteAttendance={onAdminDeleteAttendance}
         onAdminSaveStudioWorker={async () => ({})}
         onAdminDeleteStudioWorker={async () => ({})}
       />,
     );
 
+    // Step 1: Select Team Member
     expect(screen.getByText("Kiran Verma")).toBeInTheDocument();
     expect(screen.getByText("Nisha Patel")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Mark Attendance/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Manage Studio Workers/i })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Edit/i })).toHaveLength(2);
+    fireEvent.click(screen.getByText("Kiran Verma"));
+
+    // Step 2: Select Month
+    expect(screen.getByText(/Step 2 · Select Month/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("December 2026"));
+
+    // Step 3: Monthly Attendance Sheet with summary & no timing controls
+    expect(screen.getByText("Present Days")).toBeInTheDocument();
+    expect(screen.getByText("Absent Days")).toBeInTheDocument();
+    expect(screen.getByText("Unmarked Days")).toBeInTheDocument();
+    expect(screen.getByText("Attendance %")).toBeInTheDocument();
+    expect(screen.getByText("50%")).toBeInTheDocument(); // 1 Present / (1 Present + 1 Absent)
+    expect(screen.queryByText(/Check-In/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Check-Out/i)).not.toBeInTheDocument();
+
+    // Mark Present with a single tick
+    fireEvent.click(screen.getByRole("button", { name: "Mark 2026-12-03 Present" }));
+    expect(onAdminMarkAttendance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        studioWorkerId: "sw-1",
+        attendanceDate: "2026-12-03",
+        status: "Present",
+        checkInAt: null,
+        checkOutAt: null,
+      }),
+    );
+
+    // Clear an existing mark
+    fireEvent.click(screen.getByRole("button", { name: "Clear 2026-12-02 mark" }));
+    expect(onAdminDeleteAttendance).toHaveBeenCalledWith("att-sw-3");
   });
 
-  it("renders Registered Studio Worker Attendance strictly read-only with only their own records", () => {
+  it("renders Registered Studio Worker Attendance strictly read-only with only their own months & sheet", () => {
     render(
       <StudioAttendanceSection
         isAdmin={false}
-        studioWorkers={[sampleStudioWorkers[0]]}
-        currentStudioWorker={sampleStudioWorkers[0]}
+        studioWorkers={[sampleStudioWorkers[0]!]}
+        currentStudioWorker={sampleStudioWorkers[0]!}
         records={sampleRecords}
       />,
     );
 
-    // Only Kiran's record (Present, On time) is visible, NOT Nisha's (Late)
-    expect(screen.getByText("On time")).toBeInTheDocument();
+    // Step 2: Only Kiran's months are shown, NOT Nisha's, and no Admin controls
+    expect(screen.getByText(/Kiran Verma · Video Editor/i)).toBeInTheDocument();
     expect(screen.queryByText("Nisha Patel")).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Mark Attendance|Edit|Delete|Manage Studio Workers/i }),
+      screen.queryByRole("button", { name: /Manage Studio Workers|Mark .* Present/i }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("December 2026"));
+    expect(screen.getByText("2026-12-04")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Mark .* Present|Clear .* mark/i }),
     ).not.toBeInTheDocument();
   });
 
@@ -189,5 +236,64 @@ describe("Studio Attendance Separation & Permissions", () => {
       screen.getByText(/Studio Attendance is exclusively for registered offline studio workers/i),
     ).toBeInTheDocument();
     expect(screen.queryByText("Kiran Verma")).not.toBeInTheDocument();
+  });
+
+  it("enforces forward-only months starting December 2026, auto-detects future months, and supports + Add New Month without duplicates", () => {
+    // 1 & 2. Dec 2026 only initially; Jan-Nov 2026 hidden even if historical records exist
+    expect(
+      buildForwardAttendanceMonths({
+        currentMonth: "2026-12",
+        recordMonths: ["2026-01", "2026-11", "2026-12"],
+        customMonths: ["2026-10"],
+      }),
+    ).toEqual(["2026-12"]);
+
+    // 3 & 4. Jan 2027 and Feb 2027 appear automatically as calendar advances
+    expect(buildForwardAttendanceMonths({ currentMonth: "2027-01" })).toEqual([
+      "2027-01",
+      "2026-12",
+    ]);
+    expect(buildForwardAttendanceMonths({ currentMonth: "2027-02" })).toEqual([
+      "2027-02",
+      "2027-01",
+      "2026-12",
+    ]);
+
+    // 5 & 6. UI shows December 2026 initially, hides Jan-Nov 2026, allows + Add New Month, blocks duplicates & pre-Dec 2026
+    render(
+      <StudioAttendanceSection
+        isAdmin={true}
+        studioWorkers={sampleStudioWorkers}
+        currentStudioWorker={null}
+        records={[
+          ...sampleRecords,
+          { ...sampleRecords[0]!, id: "att-nov", attendance_date: "2026-11-15", status: "Present" },
+        ]}
+        onAdminMarkAttendance={async () => ({})}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Kiran Verma"));
+    expect(screen.getByText("December 2026")).toBeInTheDocument();
+    expect(screen.queryByText("November 2026")).not.toBeInTheDocument();
+    expect(screen.queryByText("January 2026")).not.toBeInTheDocument();
+
+    // Open + Add New Month
+    fireEvent.click(screen.getByRole("button", { name: /\+ Add New Month/i }));
+
+    // Rejects duplicate December 2026
+    fireEvent.change(screen.getByLabelText(/Select Month/i), { target: { value: "2026-12" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add Month$/i }));
+    expect(screen.getByText(/December 2026 is already available/i)).toBeInTheDocument();
+
+    // Rejects pre-December 2026
+    fireEvent.change(screen.getByLabelText(/Select Month/i), { target: { value: "2026-11" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add Month$/i }));
+    expect(screen.getByText(/Months before December 2026 cannot be added/i)).toBeInTheDocument();
+
+    // Adds January 2027
+    fireEvent.change(screen.getByLabelText(/Select Month/i), { target: { value: "2027-01" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add Month$/i }));
+    expect(screen.getByText("January 2027")).toBeInTheDocument();
   });
 });

@@ -518,6 +518,60 @@ export function getClientSession(): ClientProfile | null {
   }
 }
 
+async function fetchOrRecoverClientProfile(authUser: {
+  id: string;
+  email?: string | null;
+  phone?: string | null;
+  user_metadata?: Record<string, any> | null;
+}): Promise<{ profile: any | null; error: any | null }> {
+  const { data: profile, error } = await (supabase as any)
+    .from("client_profiles")
+    .select("*")
+    .eq("id", authUser.id)
+    .maybeSingle();
+
+  if (profile || error) {
+    return { profile, error };
+  }
+
+  // If the auth user was registered as a client but their client_profiles row is missing,
+  // create it via the existing client_insert_own_profile RLS policy.
+  if (authUser.user_metadata?.["signup_type"] === "client") {
+    const email = (authUser.email || "").trim().toLowerCase();
+    const fullName =
+      String(authUser.user_metadata?.["full_name"] || "").trim() ||
+      email.split("@")[0] ||
+      "Client";
+    const rawPhone = String(authUser.user_metadata?.["phone"] || authUser.phone || "").replace(
+      /\D/g,
+      "",
+    );
+    const phoneDigits = rawPhone.length === 10 ? rawPhone : null;
+
+    await (supabase as any).from("client_profiles").upsert(
+      {
+        id: authUser.id,
+        email: email || null,
+        phone: phoneDigits,
+        full_name: fullName,
+        partner_name: authUser.user_metadata?.["partner_name"] || null,
+        wedding_date: authUser.user_metadata?.["wedding_date"] || null,
+        approval_status: "approved",
+      },
+      { onConflict: "id", ignoreDuplicates: true },
+    );
+
+    const retry = await (supabase as any)
+      .from("client_profiles")
+      .select("*")
+      .eq("id", authUser.id)
+      .maybeSingle();
+    return { profile: retry.data ?? null, error: retry.error ?? null };
+  }
+
+  return { profile: null, error: null };
+}
+
 /**
  * CLIENT AUTH: Restore & refresh client session from Supabase auth.
  * // TODO: Enforce server-side (RLS) security check - Authenticated user can read own profile
@@ -544,11 +598,7 @@ export async function restoreClientSession(): Promise<ClientProfile | null> {
       return null;
     }
 
-    const { data: profile, error } = await (supabase as any)
-      .from("client_profiles")
-      .select("*")
-      .eq("id", user.id)
-      .maybeSingle();
+    const { profile, error } = await fetchOrRecoverClientProfile(user);
 
     if (error || !profile) {
       if (typeof window !== "undefined") sessionStorage.removeItem(CLIENT_SESSION_KEY);
@@ -775,29 +825,33 @@ export async function clientLogin(
       };
     }
 
-    // Verify user is registered in client_profiles
-    const { data: profile, error: profError } = await (supabase as any)
-      .from("client_profiles")
-      .select("*")
-      .eq("id", authUser.id)
-      .maybeSingle();
+    // Verify user is registered in client_profiles (recovering missing profile if signup_type === "client")
+    const { profile, error: profError } = await fetchOrRecoverClientProfile(authUser);
 
     if (profError || !profile) {
       await supabase.auth.signOut();
       return {
         success: false,
         client: null,
-        error:
-          "No client account found for this mobile number. If you are studio staff, please log in through the Staff portal.",
+        error: isEmailInput
+          ? "No client account found for this email address. If you are studio staff, please log in through the Staff portal."
+          : "No client account found for this mobile number. If you are studio staff, please log in through the Staff portal.",
       };
     }
 
-    const { data: assigns } = await (supabase as any)
+    let assignsRes = await (supabase as any)
       .from("client_library_assignments")
       .select("library_id, song_libraries(name)")
       .eq("client_id", profile.id);
 
-    const assignList = assigns || [];
+    if (assignsRes.error) {
+      assignsRes = await (supabase as any)
+        .from("client_library_assignments")
+        .select("library_id")
+        .eq("client_id", profile.id);
+    }
+
+    const assignList = assignsRes.data || [];
     const assignedLibraryIds = assignList.map((a: any) => a.library_id);
     const assignedLibraryNames = assignList
       .map((a: any) => a.song_libraries?.name)
@@ -836,11 +890,11 @@ export async function clientLogin(
 }
 
 export interface ClientSignUpParams {
-  fullName: string;
+  fullName?: string;
   partnerName?: string;
   email: string;
   password: string;
-  confirmPassword: string;
+  confirmPassword?: string;
   weddingDate?: string;
   phone?: string;
 }
@@ -865,42 +919,43 @@ export async function clientSignUp({
   error?: string;
   requiresEmailConfirmation?: boolean;
 }> {
-  const trimmedName = fullName.trim();
   const trimmedEmail = email.trim().toLowerCase();
   const rawPhone = (phone ?? "").trim();
-
-  if (!trimmedName) {
-    return { success: false, client: null, error: "Please enter your full name." };
-  }
-
-  // Strict 10-digit mobile number validation
-  const phoneVal = validateIndianMobile(rawPhone);
-  if (!phoneVal.isValid) {
-    return {
-      success: false,
-      client: null,
-      error: phoneVal.error || "Enter a valid 10-digit mobile number",
-    };
-  }
-  const normalizedPhone = phoneVal.digits;
-
-  // Enforce server-side uniqueness of mobile number
-  const isAvailable = await isMobileNumberAvailable(normalizedPhone);
-  if (!isAvailable) {
-    return {
-      success: false,
-      client: null,
-      error: "An account with this mobile number already exists. Please sign in instead.",
-    };
-  }
 
   if (!trimmedEmail || !trimmedEmail.includes("@")) {
     return { success: false, client: null, error: "Please enter a valid email address." };
   }
+
+  const trimmedName = (fullName ?? "").trim() || trimmedEmail.split("@")[0] || "Client";
+
+  let normalizedPhone = "";
+  if (rawPhone) {
+    // Strict 10-digit mobile number validation when a phone number is provided
+    const phoneVal = validateIndianMobile(rawPhone);
+    if (!phoneVal.isValid) {
+      return {
+        success: false,
+        client: null,
+        error: phoneVal.error || "Enter a valid 10-digit mobile number",
+      };
+    }
+    normalizedPhone = phoneVal.digits;
+
+    // Enforce server-side uniqueness of mobile number
+    const isAvailable = await isMobileNumberAvailable(normalizedPhone);
+    if (!isAvailable) {
+      return {
+        success: false,
+        client: null,
+        error: "An account with this mobile number already exists. Please sign in instead.",
+      };
+    }
+  }
+
   if (password.length < 6) {
     return { success: false, client: null, error: "Password must be at least 6 characters long." };
   }
-  if (password !== confirmPassword) {
+  if (confirmPassword !== undefined && password !== confirmPassword) {
     return { success: false, client: null, error: "Passwords do not match." };
   }
 
@@ -2640,12 +2695,25 @@ export async function saveClientSelections(
     } = await supabase.auth.getUser();
 
     const targetClientId = user?.id || clientId;
-    if (!targetClientId) {
+    if (!targetClientId || !isUUID(targetClientId)) {
       return { success: true };
     }
 
+    // Ensure client_profiles row exists for authenticated client before inserting FK-linked selections
+    if (user && user.id === targetClientId) {
+      await fetchOrRecoverClientProfile(user);
+    }
+
     // Delete existing selections
-    await (supabase as any).from("client_song_selections").delete().eq("client_id", targetClientId);
+    const { error: deleteError } = await (supabase as any)
+      .from("client_song_selections")
+      .delete()
+      .eq("client_id", targetClientId);
+
+    if (deleteError) {
+      console.error("Failed to update remote client_song_selections:", deleteError);
+      return { success: false, error: deleteError.message || "Failed to update selections." };
+    }
 
     // Insert new selections
     if (deduped.length > 0) {
@@ -2680,18 +2748,18 @@ export async function saveClientSelections(
       }
 
       if (error) {
-        console.warn("Remote client_song_selections insert failed, relying on local cache:", error);
-        return { success: true };
+        console.error("Remote client_song_selections insert failed:", error);
+        return { success: false, error: error.message || "Failed to save selections to database." };
       }
     }
 
     return { success: true };
   } catch (err) {
-    console.warn(
-      "Exception during remote client_song_selections save, relying on local cache:",
-      err,
-    );
-    return { success: true };
+    console.error("Exception during remote client_song_selections save:", err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : "Failed to save selections to database.",
+    };
   }
 }
 
@@ -2838,7 +2906,7 @@ export async function getClientSelections(
         .select("*")
         .eq("client_id", clientId);
 
-      if (!error && data && data.length > 0) {
+      if (!error && Array.isArray(data)) {
         return data.map((row: any) => ({
           id: row.id,
           clientId: row.client_id,
@@ -2961,9 +3029,9 @@ export async function getClientCompleteSelections(clientId: string): Promise<{
   // 3. Fetch custom requests
   const customRequests = await getClientCustomSongRequests(clientId);
 
-  // 4. Retrieve saved notes if any
-  let notes: string | undefined = undefined;
-  if (typeof window !== "undefined") {
+  // 4. Retrieve saved notes from database selections first, falling back to local cache
+  let notes: string | undefined = rawSelections.find((s) => s.notes)?.notes || undefined;
+  if (!notes && typeof window !== "undefined") {
     try {
       const raw = localStorage.getItem(CLIENT_SELECTIONS_STORAGE_KEY);
       if (raw) {

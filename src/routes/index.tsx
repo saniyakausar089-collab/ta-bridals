@@ -164,7 +164,6 @@ type Section =
 
 const TEAM_ALLOWED_SECTIONS: Section[] = [
   "overview",
-  "shoots",
   "post-production",
   "calendar",
   "attendance",
@@ -198,8 +197,7 @@ const teamNavigation: {
   mobileLabel: string;
   icon: typeof LayoutDashboard;
 }[] = [
-  { id: "overview", label: "Dashboard", mobileLabel: "Home", icon: LayoutDashboard },
-  { id: "shoots", label: "All Shoots", mobileLabel: "Shoots", icon: Camera },
+  { id: "overview", label: "Offline Overview", mobileLabel: "Home", icon: LayoutDashboard },
   {
     id: "post-production",
     label: "Post-Production",
@@ -1414,7 +1412,7 @@ function AuthScreen({
 
   const [fullName, setFullName] = useState("");
   const [signUpMobile, setSignUpMobile] = useState("");
-  const [workerCategory, setWorkerCategory] = useState<WorkerCategory>("shoot_crew");
+  const [workerCategory, setWorkerCategory] = useState<WorkerCategory>("studio_worker");
   const [studioRole, setStudioRole] = useState<string>(STUDIO_WORKER_ROLES[0]);
   const [signUpEmail, setSignUpEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -1604,6 +1602,30 @@ function AuthScreen({
             <span className="font-serif text-lg tracking-wide text-[#f7f0ee]">TA BRIDALS</span>
           </div>
 
+          <div className="mb-6">
+            <Link
+              to="/client"
+              className="group flex w-full items-center justify-between gap-3 rounded-xl border-2 border-[#c56c7d]/60 bg-gradient-to-r from-[#762d40]/35 via-[#25171c] to-[#151317] px-4 py-3.5 text-left shadow-[0_0_20px_rgba(197,108,125,0.2)] transition-all hover:border-[#e7a0ad] hover:from-[#762d40]/55 hover:shadow-[0_0_26px_rgba(197,108,125,0.35)]"
+            >
+              <div className="flex items-center gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[#762d40] text-white shadow-xs">
+                  <Music2 className="size-5" />
+                </span>
+                <div>
+                  <span className="block text-sm font-bold tracking-wide text-[#f7f0ee]">
+                    Client Login
+                  </span>
+                  <span className="block text-xs text-[#d9b98c]">
+                    Wedding couple song portal
+                  </span>
+                </div>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#762d40] px-3 py-1.5 text-xs font-bold text-white transition-colors group-hover:bg-[#c56c7d]">
+                Sign In &rarr;
+              </span>
+            </Link>
+          </div>
+
           <div className="mb-6 grid grid-cols-2 rounded-xl bg-[#151317] border border-[#30282e] p-1 text-xs font-medium text-[#b8adb2]">
             <button
               type="button"
@@ -1720,37 +1742,6 @@ function AuthScreen({
                 </span>
               </label>
 
-              <div className="space-y-1.5 text-sm font-medium text-[#b8adb2]">
-                <span>Account category</span>
-                <select
-                  aria-label="Account category"
-                  value={workerCategory}
-                  onChange={(e) => setWorkerCategory(e.target.value as WorkerCategory)}
-                  className="h-12 w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-4 text-sm text-[#f7f0ee]"
-                >
-                  <option value="shoot_crew">Shoot Crew (Team Portal)</option>
-                  <option value="studio_worker">Studio / Offline Worker (Editor / Designer)</option>
-                </select>
-              </div>
-
-              {workerCategory === "studio_worker" && (
-                <div className="space-y-1.5 text-sm font-medium text-[#b8adb2]">
-                  <span>Studio Role</span>
-                  <select
-                    aria-label="Studio Role"
-                    value={studioRole}
-                    onChange={(e) => setStudioRole(e.target.value)}
-                    className="h-12 w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-4 text-sm text-[#f7f0ee]"
-                  >
-                    {STUDIO_WORKER_ROLES.map((r) => (
-                      <option key={r} value={r}>
-                        {r}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
               <label className="block space-y-1.5 text-sm font-medium text-[#b8adb2]">
                 Password
                 <Input
@@ -1801,19 +1792,6 @@ function AuthScreen({
                     Existing user with email? Link your mobile number
                   </button>
                 </div>
-              </div>
-
-              <div className="mt-4 border-t border-[#30282e] pt-3 text-center">
-                <p className="text-xs text-[#89877e]">
-                  Wedding couple looking for your song library?
-                </p>
-                <Link
-                  to="/client"
-                  className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-[#30282e] bg-[#1b181d] px-3 py-1.5 text-xs font-medium text-[#e7a0ad] hover:bg-[#252026] transition-colors"
-                >
-                  <Music2 className="size-3.5 text-[#546254]" />
-                  Open Client Song Library Portal &rarr;
-                </Link>
               </div>
             </form>
           ) : (
@@ -1866,16 +1844,18 @@ function AuthScreen({
               </label>
 
               <div className="space-y-1.5 text-sm font-medium text-[#b8adb2]">
-                <span>Account category</span>
+                <span>Account division</span>
                 <select
                   aria-label="Account category"
                   value={workerCategory}
                   onChange={(e) => setWorkerCategory(e.target.value as WorkerCategory)}
                   className="h-12 w-full rounded-lg border border-[#30282e] bg-[#1b181d] px-4 text-sm text-[#f7f0ee]"
                 >
-                  <option value="shoot_crew">Shoot Crew (Team Portal)</option>
-                  <option value="studio_worker">Studio / Offline Worker (Editor / Designer)</option>
+                  <option value="studio_worker">Offline Post-Production Team (Editor / Designer)</option>
                 </select>
+                <span className="block text-[11px] text-[#7d7c73]">
+                  Online Event Crew are managed by Admin without login accounts.
+                </span>
               </div>
 
               {workerCategory === "studio_worker" && (
@@ -2285,6 +2265,21 @@ function Workspace({
   }) => Promise<{ error?: string }>;
   onAdminDeleteStudioWorker?: (workerId: string) => Promise<{ error?: string }>;
 }) {
+  const offlinePostProductionTeam = useMemo<TeamMember[]>(() => {
+    return studioWorkers.map((w) => ({
+      id: w.id,
+      full_name: w.full_name,
+      role: w.role,
+      email: w.email,
+      phone: w.phone,
+      available: w.status !== "inactive",
+      notes: null,
+      created_at: w.created_at,
+      updated_at: w.updated_at,
+      user_id: w.user_id,
+    }));
+  }, [studioWorkers]);
+
   const currentStudioWorker = useMemo(() => {
     if (isAdmin || (!currentUserId && !currentUserEmail)) return null;
     return (
@@ -2678,12 +2673,6 @@ function Workspace({
               onSaveAssignments={onSaveAssignments}
               onRenameProject={onRenameProject}
             />
-          ) : section === "shoots" && !isAdmin ? (
-            <TeamAllShootsView
-              shoots={allShootsForTeamPortal ?? displayedShoots}
-              loading={loading}
-              externalQuery={globalQuery}
-            />
           ) : section === "messaging" && isAdmin ? (
             <MessagingView
               shoots={displayedShoots}
@@ -2708,11 +2697,13 @@ function Workspace({
           ) : section === "team" && isAdmin ? (
             <TeamView
               team={team}
+              studioWorkers={studioWorkers}
               loading={loading}
               externalQuery={globalQuery}
               editable={isAdmin}
               onSaveTeamMember={onSaveTeamMember}
               onDeleteTeamMember={onDeleteTeamMember}
+              onNavigate={onSectionChange}
             />
           ) : section === "attendance" ? (
             <StudioAttendanceSection
@@ -2740,7 +2731,7 @@ function Workspace({
           ) : section === "post-production" && isAdmin ? (
             <PostProductionPortal
               shoots={shoots}
-              team={team}
+              team={offlinePostProductionTeam}
               isAdmin={isAdmin}
               currentUserId={currentUserId ?? null}
               currentUserEmail={currentUserEmail ?? null}
@@ -3366,6 +3357,82 @@ function Overview({
       expenses || [],
     );
   }, [isAdmin, invoices, clientPayments, payroll, workerPayments, expenses]);
+
+  if (!isAdmin) {
+    return (
+      <div className="space-y-5">
+        <section className="studio-hero relative flex min-h-[168px] items-end overflow-hidden rounded-2xl border border-[#30282e] p-6 sm:p-8">
+          <div className="relative z-[1] max-w-xl">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.24em] text-[#d9b98c]">
+              OFFLINE POST-PRODUCTION WORKSPACE
+            </p>
+            <h2 className="mt-2 font-serif text-3xl text-[#f7f0ee] sm:text-4xl">
+              Post-production &amp; studio attendance.
+            </h2>
+            <p className="mt-2 max-w-lg text-xs leading-5 text-[#c7bbc0]">
+              Access your assigned editing deliverables, production calendar, client song selections,
+              and daily studio check-in.
+            </p>
+          </div>
+          <Sparkles
+            className="absolute bottom-8 right-8 hidden size-7 text-[#d9b98c]/75 xl:block"
+            strokeWidth={1}
+            aria-hidden="true"
+          />
+        </section>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => onNavigate("post-production")}
+            className="rounded-2xl border border-[#30282e] bg-[#151317] p-5 text-left transition-all hover:border-[#c56c7d]/60 hover:bg-[#1b181d]"
+          >
+            <Film className="size-5 text-[#e7a0ad]" />
+            <h3 className="mt-3 font-serif text-lg text-[#f7f0ee]">Post-Production</h3>
+            <p className="mt-1 text-xs text-[#b8adb2]">
+              View editing queues, deliverables, and deadlines.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate("attendance")}
+            className="rounded-2xl border border-[#30282e] bg-[#151317] p-5 text-left transition-all hover:border-[#c56c7d]/60 hover:bg-[#1b181d]"
+          >
+            <Clock3 className="size-5 text-[#d9b98c]" />
+            <h3 className="mt-3 font-serif text-lg text-[#f7f0ee]">Studio Attendance</h3>
+            <p className="mt-1 text-xs text-[#b8adb2]">
+              Record your daily check-in and check-out (IST).
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate("calendar")}
+            className="rounded-2xl border border-[#30282e] bg-[#151317] p-5 text-left transition-all hover:border-[#c56c7d]/60 hover:bg-[#1b181d]"
+          >
+            <CalendarDays className="size-5 text-[#e7a0ad]" />
+            <h3 className="mt-3 font-serif text-lg text-[#f7f0ee]">Production Calendar</h3>
+            <p className="mt-1 text-xs text-[#b8adb2]">
+              Check upcoming post-production milestones.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate("songs")}
+            className="rounded-2xl border border-[#30282e] bg-[#151317] p-5 text-left transition-all hover:border-[#c56c7d]/60 hover:bg-[#1b181d]"
+          >
+            <Music2 className="size-5 text-[#d9b98c]" />
+            <h3 className="mt-3 font-serif text-lg text-[#f7f0ee]">Client Song Library</h3>
+            <p className="mt-1 text-xs text-[#b8adb2]">
+              Reference client-selected wedding tracks for edits.
+            </p>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5">
@@ -4407,18 +4474,22 @@ export function CalendarView({
 
 function TeamView({
   team,
+  studioWorkers = [],
   loading,
   externalQuery = "",
   editable,
   onSaveTeamMember,
   onDeleteTeamMember,
+  onNavigate,
 }: {
   team: TeamMember[];
+  studioWorkers?: StudioWorker[];
   loading: boolean;
   externalQuery?: string;
   editable: boolean;
   onSaveTeamMember: (values: TeamMemberInput, memberId?: string) => Promise<void>;
   onDeleteTeamMember: (memberId: string) => Promise<void>;
+  onNavigate?: (section: Section) => void;
 }) {
   const [query, setQuery] = useState(externalQuery);
   const [roleFilter, setRoleFilter] = useState("All roles");
@@ -4453,12 +4524,74 @@ function TeamView({
 
   return (
     <>
+      <section className="mb-5 overflow-hidden rounded-2xl border border-[#30282e] bg-[#151317]">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#30282e] px-5 py-4 sm:px-6">
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#d9b98c]">
+              Offline Division · Post-Production &amp; Attendance
+            </p>
+            <h2 className="mt-0.5 font-serif text-lg text-[#f7f0ee]">
+              Offline Post-Production Team ({studioWorkers.length})
+            </h2>
+            <p className="mt-0.5 text-xs text-[#b8adb2]">
+              Authenticated Editors &amp; Designers with Post-Production and Studio Attendance access.
+            </p>
+          </div>
+          {onNavigate && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onNavigate("post-production")}
+                className="border-[#30282e] bg-[#1b181d] text-xs !text-[#e7a0ad] hover:bg-[#242026]"
+              >
+                Post-Production
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => onNavigate("attendance")}
+                className="border-[#30282e] bg-[#1b181d] text-xs !text-[#d9b98c] hover:bg-[#242026]"
+              >
+                Manage Offline Team &amp; Attendance
+              </Button>
+            </div>
+          )}
+        </div>
+        {studioWorkers.length > 0 && (
+          <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+            {studioWorkers.map((worker) => (
+              <div
+                key={worker.id}
+                className="flex items-center justify-between gap-3 rounded-xl border border-[#30282e] bg-[#100d10] px-4 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-[#f7f0ee]">{worker.full_name}</p>
+                  <p className="truncate text-xs text-[#d9b98c]">{worker.role}</p>
+                  {worker.email && (
+                    <p className="truncate text-[11px] text-[#82767d]">{worker.email}</p>
+                  )}
+                </div>
+                <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                  {worker.status === "inactive" ? "Inactive" : "Authenticated"}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section className="overflow-hidden rounded-2xl border border-[#30282e] bg-[#151317]">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#30282e] px-5 py-5 sm:px-6">
           <div>
-            <h2 className="font-serif text-xl text-[#f7f0ee]">Meet your team</h2>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#e7a0ad]">
+              Online Division · Events &amp; Assignments Only (No Login / No Attendance)
+            </p>
+            <h2 className="mt-0.5 font-serif text-xl text-[#f7f0ee]">Online Event Crew</h2>
             <p className="mt-1 text-xs text-[#b8adb2]">
-              {team.length} {team.length === 1 ? "person" : "people"} in your studio
+              {team.length} {team.length === 1 ? "person" : "people"} assignable to wedding shoots
             </p>
           </div>
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">

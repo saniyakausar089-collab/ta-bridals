@@ -239,9 +239,18 @@ export async function signUpTeamMember({
   password,
   confirmPassword,
   mobileNumber,
-  workerCategory = "shoot_crew",
+  workerCategory = "studio_worker",
   studioRole,
 }: SignUpParams): Promise<SignUpResult> {
+  if (workerCategory === "shoot_crew") {
+    return {
+      success: false,
+      requiresEmailConfirmation: false,
+      user: null,
+      error:
+        "Online Event Crew members are managed directly by the Studio Admin and do not use login accounts. Only Offline Post-Production Team (Editors & Designers) can register for studio login.",
+    };
+  }
   const trimmedName = fullName.trim();
   const trimmedEmail = email.trim().toLowerCase();
 

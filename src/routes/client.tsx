@@ -33,7 +33,6 @@ import { AccountSettingsModal } from "@/components/AccountSettingsModal";
 import { ClientSongPortalExperience } from "@/components/client-portal/ClientSongPortalExperience";
 import { songLibraryConfig } from "@/config/songLibraryConfig";
 import { supabase } from "@/integrations/supabase/client";
-import { sanitizeMobileInput, validateIndianMobile } from "@/lib/phoneAuth";
 import {
   clientLogin,
   clientSignUp,
@@ -105,18 +104,13 @@ function ClientRouteComponent() {
   const [savingCustomSong, setSavingCustomSong] = useState<boolean>(false);
   const [customSongNotice, setCustomSongNotice] = useState<string>("");
 
-  // Login form state (supports mobile number or email)
-  const [loginIdentifier, setLoginIdentifier] = useState<string>("");
+  // Login form state (email and password only)
+  const [loginEmail, setLoginEmail] = useState<string>("");
   const [loginPassword, setLoginPassword] = useState<string>("");
 
-  // Signup form state (role is NEVER an option)
-  const [fullName, setFullName] = useState<string>("");
-  const [partnerName, setPartnerName] = useState<string>("");
+  // Signup form state (email and password only; role is NEVER an option)
   const [signupEmail, setSignupEmail] = useState<string>("");
-  const [signupPhone, setSignupPhone] = useState<string>("");
-  const [weddingDate, setWeddingDate] = useState<string>("");
   const [signupPassword, setSignupPassword] = useState<string>("");
-  const [confirmPassword, setConfirmPassword] = useState<string>("");
 
   // Restore session on mount and subscribe to auth state changes
   useEffect(() => {
@@ -159,9 +153,7 @@ function ClientRouteComponent() {
   const handleQuickDemo = (demoAccount: (typeof DEMO_CLIENT_ACCOUNTS)[number]) => {
     setAuthError("");
     setSuccessNotice("");
-    const raw = demoAccount.profile.phone || "";
-    const digits = raw.replace(/\D/g, "").slice(-10);
-    setLoginIdentifier(digits);
+    setLoginEmail(demoAccount.profile.email);
     setLoginPassword(demoAccount.demoPasswordHint);
     setMode("login");
   };
@@ -171,10 +163,17 @@ function ClientRouteComponent() {
     setAuthError("");
     setSuccessNotice("");
     setRequiresPasswordReset(false);
+
+    const trimmedEmail = loginEmail.trim().toLowerCase();
+    if (!trimmedEmail || !trimmedEmail.includes("@")) {
+      setAuthError("Please enter a valid email address.");
+      return;
+    }
+
     setLoading(true);
 
     try {
-      const res = await clientLogin(loginIdentifier, loginPassword);
+      const res = await clientLogin(trimmedEmail, loginPassword);
       if (!res.success || !res.client) {
         setAuthError(res.error || "Login failed.");
         setRequiresPasswordReset(Boolean(res.requiresPasswordReset));
@@ -189,36 +188,15 @@ function ClientRouteComponent() {
   };
 
   const handleSendPasswordReset = async () => {
-    const raw = loginIdentifier.trim();
-    if (!raw) {
-      setAuthError("Enter your registered email address or mobile number first.");
+    const targetEmail = loginEmail.trim().toLowerCase();
+    if (!targetEmail || !targetEmail.includes("@")) {
+      setAuthError("Enter your registered email address first.");
       return;
     }
     setSendingReset(true);
     setAuthError("");
     setSuccessNotice("");
     try {
-      let targetEmail = raw.includes("@") ? raw.toLowerCase() : "";
-      if (!targetEmail) {
-        const digits = sanitizeMobileInput(raw);
-        if (digits.length === 10) {
-          const { data: clientData } = await (supabase as any).rpc("get_client_auth_email", {
-            p_phone: digits,
-          });
-          if (clientData) {
-            targetEmail = String(clientData).trim().toLowerCase();
-          } else {
-            const { data } = await (supabase as any).rpc("resolve_auth_email_by_phone", {
-              p_phone: digits,
-            });
-            if (data) targetEmail = String(data).trim().toLowerCase();
-          }
-        }
-      }
-      if (!targetEmail) {
-        setAuthError("Could not find a registered email for this account. Please enter your email address.");
-        return;
-      }
       const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
         redirectTo: typeof window !== "undefined" ? `${window.location.origin}/client` : undefined,
       });
@@ -245,20 +223,15 @@ function ClientRouteComponent() {
 
     try {
       const res = await clientSignUp({
-        fullName,
-        partnerName,
         email: signupEmail,
-        phone: signupPhone,
-        weddingDate,
         password: signupPassword,
-        confirmPassword,
       });
 
       if (!res.success) {
         setAuthError(res.error || "Signup failed.");
       } else if (res.requiresEmailConfirmation || !res.client) {
         setMode("login");
-        setLoginIdentifier(signupEmail.trim());
+        setLoginEmail(signupEmail.trim());
         setSuccessNotice(
           "Account created! Please check your email inbox to confirm your address, then sign in below.",
         );
@@ -924,43 +897,48 @@ function ClientRouteComponent() {
           {mode === "login" ? (
             <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
               <div>
-                <label className="block text-xs font-medium text-[#b8adb2]">
-                  Email or Mobile Number
+                <label
+                  htmlFor="client-login-email"
+                  className="block text-xs font-medium text-[#b8adb2]"
+                >
+                  Email Address
                 </label>
                 <div className="relative mt-1">
                   <Mail className="absolute left-3 top-2.5 size-4 text-[#82767d]" />
                   <Input
-                    type="text"
+                    id="client-login-email"
+                    type="email"
                     required
-                    placeholder="Enter your email or 10-digit mobile number"
-                    value={loginIdentifier}
+                    placeholder="you@example.com"
+                    value={loginEmail}
                     onChange={(e) => {
-                      setLoginIdentifier(e.target.value);
+                      setLoginEmail(e.target.value);
                       setRequiresPasswordReset(false);
                     }}
                     className="pl-9 text-xs"
-                    autoComplete="username"
+                    autoComplete="email"
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-[#82767d]">
-                  Sign in with your registered email address or 10-digit mobile number
-                </p>
               </div>
 
               <div>
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-medium text-[#b8adb2]">Password</label>
-                  <span className="text-[11px] text-stone-400">Min 6 characters</span>
-                </div>
+                <label
+                  htmlFor="client-login-password"
+                  className="block text-xs font-medium text-[#b8adb2]"
+                >
+                  Password
+                </label>
                 <div className="relative mt-1">
                   <Lock className="absolute left-3 top-2.5 size-4 text-stone-400" />
                   <Input
+                    id="client-login-password"
                     type="password"
                     required
-                    placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
+                    placeholder="••••••••"
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     className="pl-9 text-xs"
+                    autoComplete="current-password"
                   />
                 </div>
               </div>
@@ -970,109 +948,56 @@ function ClientRouteComponent() {
                 disabled={loading}
                 className="w-full studio-glow-button bg-[#762d40] hover:bg-[#c56c7d] text-white text-xs py-2.5 font-medium rounded-xl border border-[#c56c7d]/40 shadow-[0_0_12px_rgba(197,108,125,0.25)]"
               >
-                Sign In to Song Library
+                Sign In
                 <ArrowRight className="size-3.5 ml-1.5" />
               </Button>
             </form>
           ) : (
             /* SIGNUP FORM */
-            <form onSubmit={handleSignUpSubmit} className="mt-5 space-y-3">
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-[#b8adb2]">
-                    Your Full Name *
-                  </label>
+            <form onSubmit={handleSignUpSubmit} className="mt-6 space-y-4">
+              <div>
+                <label
+                  htmlFor="client-signup-email"
+                  className="block text-xs font-medium text-[#b8adb2]"
+                >
+                  Email Address
+                </label>
+                <div className="relative mt-1">
+                  <Mail className="absolute left-3 top-2.5 size-4 text-[#82767d]" />
                   <Input
+                    id="client-signup-email"
+                    type="email"
                     required
-                    placeholder="Aanya Verma"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className="text-xs mt-1"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-[#b8adb2]">
-                    Partner Name
-                  </label>
-                  <Input
-                    placeholder="Sameer Sen"
-                    value={partnerName}
-                    onChange={(e) => setPartnerName(e.target.value)}
-                    className="text-xs mt-1"
+                    placeholder="you@example.com"
+                    value={signupEmail}
+                    onChange={(e) => setSignupEmail(e.target.value)}
+                    className="pl-9 text-xs"
+                    autoComplete="email"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-[11px] font-medium text-[#b8adb2]">Email *</label>
-                <Input
-                  type="email"
-                  required
-                  placeholder="aanya@example.com"
-                  value={signupEmail}
-                  onChange={(e) => setSignupEmail(e.target.value)}
-                  className="text-xs mt-1"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-[#b8adb2]">
-                    Mobile Number *
-                  </label>
+                <label
+                  htmlFor="client-signup-password"
+                  className="block text-xs font-medium text-[#b8adb2]"
+                >
+                  Password
+                </label>
+                <div className="relative mt-1">
+                  <Lock className="absolute left-3 top-2.5 size-4 text-stone-400" />
                   <Input
-                    type="tel"
-                    inputMode="numeric"
-                    required
-                    placeholder="10-digit number"
-                    maxLength={10}
-                    value={signupPhone}
-                    onChange={(e) => setSignupPhone(sanitizeMobileInput(e.target.value))}
-                    className="text-xs mt-1"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-[#b8adb2]">
-                    Wedding Date
-                  </label>
-                  <Input
-                    type="date"
-                    value={weddingDate}
-                    onChange={(e) => setWeddingDate(e.target.value)}
-                    className="text-xs mt-1"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-medium text-[#b8adb2]">Password *</label>
-                  <Input
+                    id="client-signup-password"
                     type="password"
                     required
-                    placeholder="Min 6 chars"
+                    minLength={6}
+                    placeholder="Min 6 characters"
                     value={signupPassword}
                     onChange={(e) => setSignupPassword(e.target.value)}
-                    className="text-xs mt-1"
+                    className="pl-9 text-xs"
+                    autoComplete="new-password"
                   />
                 </div>
-                <div>
-                  <label className="block text-[11px] font-medium text-[#b8adb2]">Confirm *</label>
-                  <Input
-                    type="password"
-                    required
-                    placeholder="Repeat password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="text-xs mt-1"
-                  />
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-[#30282e] bg-[#100d10] p-2.5 text-[11px] text-[#b8adb2]">
-                <strong className="text-[#d9b98c]">Instant Portal Access:</strong> Create your
-                couple account with a strong, unique password to immediately browse and select your
-                wedding soundtrack.
               </div>
 
               <Button
@@ -1080,7 +1005,7 @@ function ClientRouteComponent() {
                 disabled={loading}
                 className="w-full studio-glow-button bg-[#762d40] hover:bg-[#c56c7d] text-white text-xs py-2.5 font-medium rounded-xl border border-[#c56c7d]/40 shadow-[0_0_12px_rgba(197,108,125,0.25)]"
               >
-                Register Client Account
+                Create Account
                 <ArrowRight className="size-3.5 ml-1.5" />
               </Button>
             </form>
