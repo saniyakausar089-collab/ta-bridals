@@ -166,8 +166,20 @@ describe("Online Event Crew & Offline Post-Production Team Separation", () => {
 
     const res = await fetchStudioWorkers({ isAdmin: true });
     expect(res.error).toBeNull();
-    expect(res.data).toHaveLength(1);
-    expect(res.data[0]?.full_name).toBe("Afra Begum");
-    expect(res.data[0]?.role).toBe("Video Editor");
+    expect(res.data.map((w) => w.full_name)).toEqual([
+      "Afra Begum",
+      "Asaduddin Mohd",
+      "Ashfaq Osmani",
+      "Mohd Amaan",
+      "Mohd Ghouse",
+      "Mohd Moula",
+      "Saniya",
+      "Shiva Kumar",
+    ]);
+    expect(res.data).toHaveLength(8);
+    expect(res.data.find((w) => w.full_name === "Afra Begum")?.role).toBe("Video Editor");
+    expect(res.data.find((w) => w.full_name === "Saniya")?.user_id).toBe(
+      "3b708451-0308-4297-a270-49c9e5d073ad",
+    );
   });
 });

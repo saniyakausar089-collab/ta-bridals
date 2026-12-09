@@ -102,9 +102,20 @@ describe("Studio Attendance Separation & Permissions", () => {
     localStorage.clear();
   });
 
-  it("keeps Studio Workers empty by default without auto-importing Team Overview shoot crew", async () => {
+  it("restores the 7 Offline Studio Workers without auto-importing Team Overview shoot crew", async () => {
     const res = await fetchStudioWorkers({ isAdmin: true });
-    expect(res.data).toEqual([]);
+    expect(res.data.map((w) => w.full_name)).toEqual([
+      "Asaduddin Mohd",
+      "Ashfaq Osmani",
+      "Mohd Amaan",
+      "Mohd Ghouse",
+      "Mohd Moula",
+      "Saniya",
+      "Shiva Kumar",
+    ]);
+    expect(res.data.some((w) => /Photographer|Videographer|Drone Operator/i.test(w.role))).toBe(
+      false,
+    );
   });
 
   it("prevents duplicate studio workers and rejects non-admin mutations", async () => {
@@ -295,5 +306,18 @@ describe("Studio Attendance Separation & Permissions", () => {
     fireEvent.change(screen.getByLabelText(/Select Month/i), { target: { value: "2027-01" } });
     fireEvent.click(screen.getByRole("button", { name: /^Add Month$/i }));
     expect(screen.getByText("January 2027")).toBeInTheDocument();
+  });
+
+  it("preserves locally saved studio workers in ta_bridals_studio_workers_v1 across query errors", async () => {
+    await adminSaveStudioWorker({
+      isAdmin: true,
+      worker: { full_name: "Afra Editor", role: "Video Editor", email: "afra@example.com" },
+    });
+
+    const res = await fetchStudioWorkers({ isAdmin: true });
+    expect(res.error).toBeNull();
+    expect(res.data.some((w) => w.full_name === "Afra Editor" && w.role === "Video Editor")).toBe(
+      true,
+    );
   });
 });

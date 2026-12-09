@@ -683,6 +683,91 @@ export async function recordDailyCheckOut(params: {
 
 const STUDIO_WORKERS_LOCAL_KEY = "ta_bridals_studio_workers_v1";
 
+/**
+ * Baseline restored Offline Studio Workers (Editors & Designers).
+ * Reuses existing authenticated profile IDs where available (e.g. Saniya's admin user_id)
+ * without creating duplicate auth accounts or importing Online Event Crew.
+ */
+export const RESTORED_OFFLINE_STUDIO_WORKERS: StudioWorker[] = [
+  {
+    id: "sw-restored-asaduddin",
+    user_id: null,
+    full_name: "Asaduddin Mohd",
+    role: "Album Designer",
+    email: "mohdasaduddin51@gmail.com",
+    phone: null,
+    status: "active",
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  },
+  {
+    id: "sw-restored-ashfaq",
+    user_id: null,
+    full_name: "Ashfaq Osmani",
+    role: "Video Editor",
+    email: "mohdashfaqosmani@gmail.com",
+    phone: null,
+    status: "active",
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  },
+  {
+    id: "sw-restored-amaan",
+    user_id: null,
+    full_name: "Mohd Amaan",
+    role: "Video Editor",
+    email: "amaanmohammedamaan734@gmail.com",
+    phone: null,
+    status: "active",
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  },
+  {
+    id: "sw-restored-ghouse",
+    user_id: null,
+    full_name: "Mohd Ghouse",
+    role: "Video Editor",
+    email: "mdghouse73050@gmail.com",
+    phone: null,
+    status: "active",
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  },
+  {
+    id: "sw-restored-moula",
+    user_id: null,
+    full_name: "Mohd Moula",
+    role: "Video Editor",
+    email: "mdmoula2018@gmail.com",
+    phone: null,
+    status: "active",
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  },
+  {
+    id: "3b708451-0308-4297-a270-49c9e5d073ad",
+    user_id: "3b708451-0308-4297-a270-49c9e5d073ad",
+    full_name: "Saniya",
+    role: "Other Studio Worker",
+    email: "saniyakausar089@gmail.com",
+    phone: "9948026203",
+    status: "active",
+    created_at: "2026-10-16T16:14:02.167Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  },
+  {
+    id: "sw-restored-shiva",
+    user_id: null,
+    full_name: "Shiva Kumar",
+    role: "Album Designer",
+    email: "shivakumar143@gmail.com",
+    phone: null,
+    status: "active",
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  },
+];
+
 function readLocalStudioWorkers(): StudioWorker[] {
   if (typeof window === "undefined") return [];
   try {
@@ -815,30 +900,36 @@ export async function fetchStudioWorkers(params: {
       fetchRegisteredOfflineProfiles(params),
     ]);
 
+    const local = readLocalStudioWorkers();
     const { data, error } = workersRes;
 
     if (error) {
-      if (isMissingAttendanceTableError(error)) {
-        const local = readLocalStudioWorkers();
-        const combined = mergeStudioWorkers(local, registeredProfiles);
-        if (params.isAdmin) return { data: combined, error: null };
-        const emailLower = (params.email ?? "").toLowerCase();
+      const combined = mergeStudioWorkers(
+        mergeStudioWorkers(local, registeredProfiles),
+        RESTORED_OFFLINE_STUDIO_WORKERS,
+      );
+      if (params.isAdmin) {
         return {
-          data: combined.filter(
-            (w) =>
-              (params.userId && w.user_id === params.userId) ||
-              (emailLower && w.email?.toLowerCase() === emailLower),
-          ),
-          error: null,
+          data: combined,
+          error: isMissingAttendanceTableError(error) || combined.length > 0 ? null : error.message || "Unable to load studio workers.",
         };
       }
+      const emailLower = (params.email ?? "").toLowerCase();
       return {
-        data: registeredProfiles,
-        error: registeredProfiles.length > 0 ? null : error.message || "Unable to load studio workers.",
+        data: combined.filter(
+          (w) =>
+            (params.userId && w.user_id === params.userId) ||
+            (emailLower && w.email?.toLowerCase() === emailLower),
+        ),
+        error: null,
       };
     }
 
-    const list = mergeStudioWorkers((data ?? []) as StudioWorker[], registeredProfiles);
+    const remoteAndLocal = mergeStudioWorkers((data ?? []) as StudioWorker[], local);
+    const list = mergeStudioWorkers(
+      mergeStudioWorkers(remoteAndLocal, registeredProfiles),
+      RESTORED_OFFLINE_STUDIO_WORKERS,
+    );
     if (params.isAdmin) return { data: list, error: null };
     const emailLower = (params.email ?? "").toLowerCase();
     return {
@@ -850,7 +941,17 @@ export async function fetchStudioWorkers(params: {
       error: null,
     };
   } catch {
-    return { data: [], error: null };
+    const local = readLocalStudioWorkers();
+    if (params.isAdmin) return { data: local, error: null };
+    const emailLower = (params.email ?? "").toLowerCase();
+    return {
+      data: local.filter(
+        (w) =>
+          (params.userId && w.user_id === params.userId) ||
+          (emailLower && w.email?.toLowerCase() === emailLower),
+      ),
+      error: null,
+    };
   }
 }
 
